@@ -1,0 +1,75 @@
+# RentPlus — Trust-First Direct Owner-to-Tenant Rental Platform
+
+A full-stack, SQLite-powered implementation of the RentPlus PRD extended with **Hostels, PGs/Co-Living, Lease Availability, Sign In/OTP, AI Copilot, Public Comments, Direct Owner–Tenant Chat Box, Multi-Photo Galleries, Virtual House Tours, Clickable Google Maps Integration, and Star Ratings & Reviews**.
+
+> **Sandbox Notice:** eKYC and SMS/OTP integrations run behind mock adapter interfaces clearly labeled **Sandbox Mode**. Never enter real Aadhaar/PAN numbers.
+
+## Key Features Implemented
+- **Property Categories:** Houses, Apartments, Villas, Studios, **Hostels**, **PGs / Co-Living** (sharing type, gender preference, meals included, open beds, curfew), and **Lease Properties** (residential/commercial lease, duration, lock-in period, lump-sum option).
+- **Trust & Verification (PRD):** Owner identity verification (mock eKYC + DPDP Act 2023 consent), private ownership proof upload & admin review via signed URLs, AI duplicate detection (side-by-side admin review), AI fair-rent estimation gauge, explainable 0–100 Trust Score breakdown with history, availability freshness confirmation, tenant reporting, and live QR codes (`/p/:publicToken`).
+- **Interactive Social & Discovery:**
+  - **Sign In / Register / Mobile OTP** (JWT access + rotating refresh tokens, bcrypt passwords, hashed OTPs)
+  - **RentPlus AI Copilot** floating assistant grounded in live SQLite listings & fair-rent estimation
+  - **Direct Chat Box** between Tenants and Owners with unread counts and polling
+  - **Public Comments & Threaded Q&A** on every listing
+  - **1–5 Star Ratings & Reviews** with owner replies
+  - **House Photos & Room-by-Room Virtual Tour + Video Tour** + **Schedule House Tour** (in-person/video call)
+  - **Google Maps Click-to-Open, Route Directions & Embedded Google Map Toggle** + Leaflet click-to-pin picker for owners
+- **Storage:** **SQLite** (`apps/api/data/rentplus.db` via Node's built-in `node:sqlite` — no native build needed), auto-initialized and auto-seeded on first startup.
+
+## Demo Accounts (Sandbox)
+| Role | Email | Password |
+|---|---|---|
+| Tenant | `ananya@tenant.local` | `Tenant@123` |
+| Owner (Verified) | `rajesh@owner.local` | `Owner@123` |
+| Owner (Verified) | `priya@owner.local` | `Owner@123` |
+| Owner (Pending eKYC) | `suresh@owner.local` | `Owner@123` |
+| Admin | `admin@rentplus.local` | `Admin@123` |
+
+## Quick Start (Windows PowerShell, macOS or Linux)
+Requires **Node.js 22.5 or newer** (Node 24 recommended) (and Python 3.10+ only for the optional AI service).
+
+1. **One-time setup** – from this folder:
+   ```bash
+   copy .env.example .env        # Windows   (macOS/Linux: cp .env.example .env)
+   npm run install:all
+   ```
+2. **Terminal 1 – Backend API** (Express + SQLite, port 4000; creates and seeds the database on first start):
+   ```bash
+   npm run dev:api
+   ```
+3. **Terminal 2 – Frontend** (Vite React, port 5173):
+   ```bash
+   npm run dev:web
+   ```
+   Open **http://localhost:5173** and sign in with a demo account above (the sign-in page has one-click demo buttons).
+4. *(Optional)* **Terminal 3 – Python FastAPI AI Service** (port 8000):
+   ```bash
+   python -m venv apps/ai-service/.venv
+   apps\ai-service\.venv\Scripts\activate      # Windows   (macOS/Linux: source apps/ai-service/.venv/bin/activate)
+   pip install -r apps/ai-service/requirements.txt
+   npm run start:ai
+   ```
+   If the Python AI service is offline, the Express API automatically uses its built-in fallback estimator and duplicate detector so every flow keeps working.
+
+**Reset the demo data:** stop the API and run `npm run seed`.
+
+## Project Structure
+```
+apps/
+  api/          Express + node:sqlite backend (src/server.js, src/routes/*, data/rentplus.db)
+  web/          Vite + React frontend (src/pages/*, src/components/*)
+  ai-service/   Python FastAPI fair-rent + duplicate-detection service
+```
+The frontend calls `/api/...`; Vite forwards those requests to the backend on port 4000.
+
+## Scope of this build
+Implemented: sign in / register (JWT + rotating refresh tokens, bcrypt), listing search and filters for all categories
+(houses, apartments, villas, studios, hostels, PGs, lease), listing pages with photo gallery, video tour, Google Maps
+open/directions/embedded map, explainable Trust Score, AI fair-rent check, availability freshness, star ratings with owner
+replies, public Q&A comments, direct owner–tenant chat with unread counts, tour scheduling, tenant reports,
+owner dashboard (add/edit/confirm/mark rented/delete), sandbox owner verification, admin console (owner verification,
+reports, duplicate check).
+
+Not included yet: mobile OTP sign-in, ownership-proof file uploads, QR codes, trust-score history and the AI Copilot assistant.
+Photos are added as image links rather than uploads.

@@ -1,0 +1,115 @@
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { api } from '../api.js';
+import { ErrorBox, Empty, PropertyCard, Spinner } from '../components/ui.jsx';
+
+const CATEGORIES = [
+  { key: '', label: 'All' },
+  { key: 'apartment,studio', label: 'Apartments' },
+  { key: 'house,villa', label: 'Houses & Villas' },
+  { key: 'pg', label: 'PG / Co-Living' },
+  { key: 'hostel', label: 'Hostels' },
+  { key: 'lease', label: 'Lease' },
+];
+
+export default function Home() {
+  const [params, setParams] = useSearchParams();
+  const [items, setItems] = useState(null);
+  const [error, setError] = useState(null);
+  const [q, setQ] = useState(params.get('q') || '');
+
+  const type = params.get('type') || '';
+  const isShared = type === 'pg' || type === 'hostel';
+
+  useEffect(() => {
+    setItems(null);
+    setError(null);
+    api(`/properties?${params.toString()}`).then((d) => setItems(d.items)).catch(setError);
+  }, [params]);
+
+  const setParam = (k, v) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set(k, v); else next.delete(k);
+    if (k === 'type') { next.delete('bhk'); next.delete('gender'); }
+    setParams(next, { replace: true });
+  };
+
+  return (
+    <>
+      <section className="hero">
+        <div className="container">
+          <h1>Rent directly from verified owners.</h1>
+          <p>No brokers. Every listing shows a Trust Score, a fair-rent check and recently confirmed availability.</p>
+          <form className="search" onSubmit={(e) => { e.preventDefault(); setParam('q', q.trim()); }}>
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a locality, e.g. Indiranagar, HSR Layout, Whitefield" aria-label="Search" />
+            <button className="btn btn-primary">Search</button>
+          </form>
+        </div>
+      </section>
+
+      <div className="container page">
+        <div className="tabs" role="tablist">
+          {CATEGORIES.map((c) => (
+            <button key={c.label} role="tab" aria-selected={type === c.key} className={`tab ${type === c.key ? 'active' : ''}`} onClick={() => setParam('type', c.key)}>
+              {c.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="filters">
+          <select value={params.get('max') || ''} onChange={(e) => setParam('max', e.target.value)} aria-label="Maximum rent">
+            <option value="">Any budget</option>
+            <option value="10000">Up to ₹10,000</option>
+            <option value="20000">Up to ₹20,000</option>
+            <option value="40000">Up to ₹40,000</option>
+            <option value="75000">Up to ₹75,000</option>
+          </select>
+          {isShared ? (
+            <select value={params.get('gender') || ''} onChange={(e) => setParam('gender', e.target.value)} aria-label="For">
+              <option value="">For anyone</option>
+              <option value="female">For women</option>
+              <option value="male">For men</option>
+            </select>
+          ) : (
+            <select value={params.get('bhk') || ''} onChange={(e) => setParam('bhk', e.target.value)} aria-label="Bedrooms">
+              <option value="">Any BHK</option>
+              <option value="1">1 BHK</option>
+              <option value="2">2 BHK</option>
+              <option value="3">3 BHK</option>
+              <option value="4">4+ BHK</option>
+            </select>
+          )}
+          <select value={params.get('furnishing') || ''} onChange={(e) => setParam('furnishing', e.target.value)} aria-label="Furnishing">
+            <option value="">Any furnishing</option>
+            <option value="furnished">Furnished</option>
+            <option value="semi_furnished">Semi-furnished</option>
+            <option value="unfurnished">Unfurnished</option>
+          </select>
+          <select value={params.get('sort') || ''} onChange={(e) => setParam('sort', e.target.value)} aria-label="Sort">
+            <option value="">Newest first</option>
+            <option value="trust">Highest trust</option>
+            <option value="rating">Best rated</option>
+            <option value="rent_asc">Rent: low to high</option>
+            <option value="rent_desc">Rent: high to low</option>
+          </select>
+          {[...params.keys()].length > 0 && (
+            <button className="btn btn-ghost btn-sm" onClick={() => { setQ(''); setParams({}, { replace: true }); }}>Clear filters</button>
+          )}
+        </div>
+
+        <ErrorBox error={error} />
+        {!items && !error && <Spinner label="Finding homes…" />}
+        {items && (
+          <>
+            <p className="muted small results-count">{items.length} listing{items.length === 1 ? '' : 's'} found</p>
+            {items.length === 0 ? (
+              <Empty title="No listings match">Try a different locality or remove some filters.</Empty>
+            ) : (
+              <div className="grid">{items.map((p) => <PropertyCard key={p.id} p={p} />)}</div>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  );
+}

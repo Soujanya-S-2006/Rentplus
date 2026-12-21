@@ -1,0 +1,24 @@
+{
+  "name": "rentplus-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "RentPlus backend API (Express + SQLite)",
+  "main": "src/server.js",
+  "scripts": {
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/server.js",
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "seed": "node --disable-warning=ExperimentalWarning src/seed.js",
+    "build": "node -e \"console.log('API is plain JavaScript - no build step needed')\""
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}
