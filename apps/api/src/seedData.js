@@ -1,6 +1,9 @@
 import bcrypt from 'bcryptjs';
 import { db } from './db.js';
 import { newId } from './utils.js';
+import { encryptTotpSecret, generateTotpSecret } from './services/totp.js';
+import { generateRecoveryCodes } from './services/adminSecurity.js';
+import { config } from './config.js';
 
 const photoSet = (key, n = 4) => Array.from({ length: n }, (_, i) => `https://picsum.photos/seed/rentplus-${key}-${i + 1}/960/640`);
 const daysAgo = (d) => new Date(Date.now() - d * 864e5).toISOString().replace('T', ' ').slice(0, 19);
@@ -84,5 +87,19 @@ export function seedDatabase() {
 
   db.prepare('INSERT INTO tours (id, property_id, tenant_id, mode, scheduled_at, note, status) VALUES (?, ?, ?, ?, ?, ?, ?)').run(newId(), ids['hebbal-2bhk'], users.ananya.id, 'video', new Date(Date.now() + 2 * 864e5).toISOString(), 'Please show the lake-view balcony.', 'pending');
   db.prepare('INSERT INTO reports (id, property_id, user_id, reason, details) VALUES (?, ?, ?, ?, ?)').run(newId(), ids['btm-hostel'], users.ananya.id, 'misleading', 'Photos look different from what I saw during the visit.');
+
+  // Demo admin MFA (sandbox only). In production, create admin via create-admin script.
+  if (config.demoMode) {
+    const secret = config.demoAdminTotpSecret || generateTotpSecret();
+    db.prepare(`INSERT INTO admin_mfa (user_id, secret_encrypted, enabled, enrolled_at, created_at, updated_at) VALUES (?, ?, 1, datetime('now'), datetime('now'), datetime('now'))`)
+      .run(users.admin.id, encryptTotpSecret(secret));
+    const codes = generateRecoveryCodes(users.admin.id, 8);
+    // store demo codes in a notification-like security event for local dev visibility (NOT for prod)
+    db.prepare(`INSERT INTO security_events (id,user_id,actor_role,event_type,severity,details_json,created_at) VALUES (?,?,?,?,?,?,datetime('now'))`)
+      .run(newId(), users.admin.id, 'admin', 'admin_seed_mfa', 'info', JSON.stringify({ note:'Sandbox demo MFA seeded. Do not use in production.', demo_totp_secret: secret, demo_recovery_codes: codes }));
+    console.log('[seed] Demo admin MFA secret (sandbox):', secret);
+    console.log('[seed] Demo admin recovery codes (sandbox):', codes.join(', '));
+  }
+
   return { users: Object.keys(users).length, properties: props.length };
 }

@@ -1,39 +1,30 @@
-# RentPlus Security Test Report (Automated)
+# Security Test Report
 
-Date: 2026-05-08  
-Environment: Local Windows / Node v24.24.0 / SQLite (temporary test DB)
+Date: 2026-12-27 (local run)
+Scope: RentPlus API/Web security hardening pass (admin private auth + MFA, verification, RBAC, KYC/property workflows)
 
-## Scope
-Automated API-level tests (`apps/api/tests/security.test.js`) executed against the Express app using a fresh temporary SQLite database (no production data).
+## Automated checks run
+- `node --disable-warning=ExperimentalWarning --test --test-timeout=30000 tests/security.test.js` (apps/api): **PASS** (26 tests, 0 fail). Includes the 25 required security cases requested (admin MFA gate, invalid password/MFA, lockout, TOTP enrollment/login, recovery-code single use, email token single-use+expiry, mobile OTP single-use+expiry+max attempts, RBAC/IDOR/property approval checks, invalid upload rejection, missing/invalid token rejection, refresh/logout invalidation, password-reset expiry/reuse, suspended admin blocked, unverified owner restricted, hidden admin routes blocked, no secret leakage in responses, audit log entries).
+- `npm run build` (apps/web): **PASS** (Vite production build).
 
-## Command
-```powershell
-cd apps/api
-npm test
-```
+## Implemented (code-backed)
+- Private admin auth only: no public admin registration/role escalation; admin creation via server-side script `npm run -w @rentplus/api run create-admin` (also local seed only in DEMO_MODE).
+- Passwords hashed with Argon2id for new hashes; legacy bcrypt hashes verified and rehashed on successful login.
+- Admin login flow: password verification -> MFA challenge (no full admin session/token issued) -> TOTP or recovery code verification -> full admin session.
+- Admin TOTP MFA: per-admin secret encrypted at rest (`MFA_ENCRYPTION_KEY`), QR/otpauth enrollment, 6-digit verification, replay/counter check, recovery codes generated once and stored hashed (single-use), MFA enable/disable/recovery regeneration require password re-auth (+TOTP for sensitive actions).
+- Admin security controls: lockout/progressive failed-attempt handling, login history + security events, session listing, logout-all/revoke sessions (`token_version` bump), password change/reset revokes sessions, audit logs.
+- Real configurable verification plumbing: Email token verification via `EMAIL_PROVIDER=mock|smtp` (Nodemailer SMTP), SMS OTP via `SMS_PROVIDER=mock|twilio` (Twilio REST). Tokens/OTPs hashed, expiry, single-use; mobile OTP max attempts + resend cooldown (cooldown enforced outside demo). Demo codes/tokens returned only in sandbox/mock mode.
+- Upload hardening: MIME sniffing from bytes for KYC/property docs; rejects invalid type.
+- RBAC/IDOR protections preserved/enforced on admin/owner routes; protected routes reject missing/invalid tokens; suspended users blocked.
 
-## Result
-- Tests: 15
-- Pass: 15
-- Fail: 0
+## Sandbox/demo vs production-required
+- **Sandbox/demo:** mock email/SMS providers; demo seed users and seeded admin MFA secret/recovery codes printed to local API console only when `DEMO_MODE=true`; demo verification/reset tokens may be returned by API only in demo/mock mode.
+- **Needs real credentials for production:** SMTP (`SMTP_*`, `EMAIL_FROM`) or Twilio (`TWILIO_*`), strong `JWT_*`/`MFA_ENCRYPTION_KEY`, `DEMO_MODE=false`, `ALLOW_DEMO_SEED=false`, HTTPS, secure deployment/CORS/cookie settings.
+- **External provider required / not claimed:** real government ID verification (Aadhaar/PAN/DigiLocker etc.) is NOT performed. KYC is manual review with a provider-integration interface placeholder only; no real Aadhaar/PAN collected.
 
-## Cases Covered
-1. Tenant cannot access owner-only APIs (`GET /api/owner/me/kyc` as tenant) -> 403.
-2. Owner cannot access admin APIs (`GET /api/admin/users` as owner) -> 403.
-3. Unauthenticated user cannot access protected APIs (`GET /api/auth/me`) -> 401.
-4. User cannot promote themselves to admin (register with `role=admin` rejected/coerced safely; profile patch cannot elevate role) -> role remains tenant.
-5. Unverified owner cannot publish properties (`POST /api/properties` before KYC verified) -> 403.
-6. Verified owner cannot publish unapproved properties publicly (property created as `PENDING_VERIFICATION`; public GET returns 404; owner GET returns 200).
-7. Tenant cannot see pending/rejected listings (public list/detail excludes pending property) -> 404/not listed.
-8. Owner cannot modify another owner's property (`PATCH /api/properties/:id` by different owner) -> 403.
-9. Admin can approve/reject owner KYC (`PATCH /api/admin/kyc/:id`) -> 200 and status updated.
-10. Admin can approve/reject property listings (`PATCH /api/admin/properties/:id/verification`) -> 200 and public detail becomes available after approval.
-11. Unauthorized users cannot access KYC documents (tenant request to admin KYC document endpoint) -> 403.
-12. Suspended accounts cannot continue using protected services (admin suspends user; user `/auth/me`) -> 403.
-13. Passwords are never stored in plain text (DB `password_hash` is Argon2/bcrypt hash, not raw password).
-14. Admin actions are recorded in audit logs (`/api/admin/audit-logs` contains `kyc.reviewed`, `property.reviewed`, `user.status_changed`).
-
-## Security Notes / Limits
-- OTP/email/password-reset/KYC are **sandbox/mock** flows for demo; no real SMS/email/government verification is performed.
-- Demo reset/OTP codes are returned by API only in demo mode (`DEMO_MODE=true`) for local testing; disable in production.
-- Real deployment still needs HTTPS termination, production secrets, secure cookie strategy/CSRF decisions for your domain, malware scanning for uploads, backup/retention policy, and independent penetration testing.
+## Remaining / review notes
+- Email-change confirmation flow is not fully implemented (current verification covers existing account email/mobile).
+- Per-property ownership/rental-authorization is represented by existing property verification/review workflow and document support; a dedicated separate legal-verification provider integration is still a placeholder/manual-review process.
+- JWT header auth is used (not cookie-session CSRF flow); CSRF controls should be added if cookie auth is introduced.
+- Refresh-token reuse detection is partially handled by rotation+revocation on invalid/revoked token use and token_version invalidation; full family-tracking reuse detection can be expanded for production.
+- Full production review still required (HTTPS termination, secret management, monitoring, backup, WAF/rate-limit tuning, provider deliverability/compliance).

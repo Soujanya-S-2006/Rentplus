@@ -12,6 +12,7 @@ import propertyRoutes from './routes/properties.js';
 import chatRoutes from './routes/chat.js';
 import tourRoutes from './routes/tours.js';
 import adminRoutes from './routes/admin.js';
+import adminSecurityRoutes from './routes/adminSecurity.js';
 import kycRoutes from './routes/kyc.js';
 import notificationRoutes from './routes/notifications.js';
 
@@ -39,11 +40,13 @@ app.use('/api/auth/register', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 app.use('/api/auth/reset-password', authLimiter);
 app.use('/api/auth/verify', otpLimiter);
+app.use('/api/auth/admin/mfa', authLimiter);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/properties', propertyRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/tours', tourRoutes);
+app.use('/api/admin', adminSecurityRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/owner', kycRoutes);
 app.use('/api/notifications', notificationRoutes);

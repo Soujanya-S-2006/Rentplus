@@ -1,4 +1,5 @@
-import { useState } from 'react';
+
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, saveSession } from '../api.js';
 import { ErrorBox } from '../components/ui.jsx';
@@ -6,7 +7,7 @@ import { ErrorBox } from '../components/ui.jsx';
 const DEMO = [
   { label: 'Tenant', email: 'ananya@tenant.local', password: 'Tenant@123' },
   { label: 'Owner', email: 'rajesh@owner.local', password: 'Owner@123' },
-  { label: 'Admin', email: 'admin@rentplus.local', password: 'Admin@123' },
+  { label: 'Admin (MFA)', email: 'admin@rentplus.local', password: 'Admin@123', admin: true },
 ];
 
 function landingFor(user, from) {
@@ -23,16 +24,89 @@ export function Login() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [mfa, setMfa] = useState(null); // { challengeToken, mfaRequired, mfaEnrollmentRequired }
+  const [code, setCode] = useState('');
+  const [enroll, setEnroll] = useState(null);
+  const [recoveryCodes, setRecoveryCodes] = useState(null);
 
-  const submit = async (e, creds) => {
+  const submitPassword = async (e, creds) => {
     e?.preventDefault();
     setBusy(true); setError(null);
     try {
       const data = await api('/auth/login', { method: 'POST', body: creds || { email, password } });
+      if (data?.mfaRequired || data?.mfaEnrollmentRequired) {
+        setMfa({ ...data, email: (creds || {email}).email });
+        if (data.mfaEnrollmentRequired) {
+          // begin enrollment automatically
+          const enr = await api('/auth/admin/mfa/enroll/begin', { method:'POST', body:{ challengeToken: data.challengeToken } });
+          setEnroll(enr);
+        }
+        return;
+      }
       saveSession(data);
       nav(landingFor(data.user, loc.state?.from), { replace: true });
     } catch (err) { setError(err); } finally { setBusy(false); }
   };
+
+  const submitMfa = async (e) => {
+    e.preventDefault(); setBusy(true); setError(null);
+    try {
+      const data = await api('/auth/admin/mfa/verify', { method:'POST', body:{ challengeToken: mfa.challengeToken, code, method: code.includes('-') ? 'recovery_code' : 'totp' } });
+      saveSession(data);
+      nav(landingFor(data.user, loc.state?.from), { replace: true });
+    } catch (err) { setError(err); } finally { setBusy(false); }
+  };
+
+  const confirmEnroll = async (e) => {
+    e.preventDefault(); setBusy(true); setError(null);
+    try {
+      const data = await api('/auth/admin/mfa/enroll/confirm', { method:'POST', body:{ challengeToken: mfa.challengeToken, code } });
+      if (data.recoveryCodes) { setRecoveryCodes(data.recoveryCodes); saveSession(data); return; }
+      saveSession(data); nav('/admin', { replace: true });
+    } catch (err) { setError(err); } finally { setBusy(false); }
+  };
+
+  if (recoveryCodes) {
+    return <div className="container page auth-page"><div className="card auth-card"><h1>Save recovery codes</h1>
+      <p className="muted small">MFA is enabled. Save these single-use recovery codes now. They will not be shown again.</p>
+      <div className="alert alert-warn"><pre style={{whiteSpace:'pre-wrap'}}>{recoveryCodes.join('\n')}</pre></div>
+      <button className="btn btn-primary" onClick={() => nav('/admin', { replace: true })}>Continue to admin dashboard</button>
+    </div></div>;
+  }
+
+  if (mfa?.mfaEnrollmentRequired) {
+    return <div className="container page auth-page"><div className="card auth-card">
+      <h1>Admin MFA Enrollment</h1>
+      <p className="muted small">Password verified. Mandatory MFA enrollment is required before admin access.</p>
+      <ErrorBox error={error} />
+      {enroll ? (
+        <div className="form">
+          <p className="small">Scan this QR code with Google Authenticator / Microsoft Authenticator, then enter the 6-digit code.</p>
+          {enroll.qrDataUrl && <img src={enroll.qrDataUrl} alt="MFA QR code" style={{maxWidth:220, border:'1px solid #ddd', borderRadius:8}} />}
+          <details className="small"><summary>Can't scan? Show setup URL</summary><code style={{wordBreak:'break-all'}}>{enroll.otpauthUrl}</code></details>
+          <form onSubmit={confirmEnroll} className="form">
+            <label>Authenticator verification code<input value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" placeholder="6-digit code" required /></label>
+            <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Verifying?' : 'Enable MFA and continue'}</button>
+          </form>
+        </div>
+      ) : <p>Loading enrollment...</p>}
+      <button className="btn btn-ghost btn-sm mt-sm" onClick={()=>{ setMfa(null); setEnroll(null); setCode(''); }}>Back</button>
+    </div></div>;
+  }
+
+  if (mfa?.mfaRequired) {
+    return <div className="container page auth-page"><div className="card auth-card">
+      <h1>Admin verification</h1>
+      <p className="muted small">Password verified for <b>{mfa.email}</b>. Enter your 6-digit authenticator code (or a recovery code).</p>
+      <ErrorBox error={error} />
+      <form onSubmit={submitMfa} className="form">
+        <label>Authenticator / recovery code<input value={code} onChange={e=>setCode(e.target.value)} placeholder="123456 or recovery code" required autoFocus /></label>
+        <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Verifying?' : 'Verify and Login'}</button>
+      </form>
+      <p className="tiny muted center">Protected admin access ? Two-factor authentication</p>
+      <button className="btn btn-ghost btn-sm mt-sm" onClick={()=>{ setMfa(null); setCode(''); }}>Back</button>
+    </div></div>;
+  }
 
   return (
     <div className="container page auth-page">
@@ -40,7 +114,7 @@ export function Login() {
         <h1>Sign in</h1>
         <p className="muted">Welcome back to RentPlus.</p>
         <ErrorBox error={error} />
-        <form onSubmit={submit} className="form">
+        <form onSubmit={submitPassword} className="form">
           <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" /></label>
           <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" /></label>
           <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Signing in?' : 'Sign in'}</button>
@@ -48,14 +122,15 @@ export function Login() {
         <p className="small center"><Link to="/forgot-password">Forgot password?</Link></p>
         <p className="small center">New here? <Link to="/register/tenant">Create tenant account</Link> or <Link to="/register/owner">owner account</Link></p>
         <div className="demo-box">
-          <p className="small muted">Sandbox demo accounts ? one click to sign in:</p>
+          <p className="small muted">Sandbox demo accounts ? one click (admin requires MFA code):</p>
           <div className="row gap-sm wrap">
             {DEMO.map((d) => (
-              <button key={d.email} className="btn btn-outline btn-sm" disabled={busy} onClick={() => submit(null, { email: d.email, password: d.password })}>{d.label}</button>
+              <button key={d.email} className="btn btn-outline btn-sm" disabled={busy} onClick={() => { setEmail(d.email); setPassword(d.password); submitPassword(null, { email: d.email, password: d.password }); }}>{d.label}</button>
             ))}
           </div>
+          <p className="tiny muted mt-sm">Demo admin MFA is seeded in sandbox. Use the TOTP secret shown in API seed logs or recovery codes (demo only).</p>
         </div>
-        <p className="tiny muted center">Admin accounts are created by a secure server-side process only.</p>
+        <p className="tiny muted center">Admin accounts are created by a secure server-side process only. Admin login requires password + authenticator MFA.</p>
       </div>
     </div>
   );
@@ -85,7 +160,7 @@ export function Register({ fixedRole = 'tenant' }) {
         <div className="card auth-card">
           <h1>Account created</h1>
           <p>Your {role} account is ready. Verify your contact details to improve account security.</p>
-          <div className="alert alert-warn small">Sandbox mode: no real SMS/email is sent. {result.verification?.email?.demo_code ? <>Demo email code: <b>{result.verification.email.demo_code}</b></> : null} {result.verification?.mobile?.demo_code ? <> Demo mobile code: <b>{result.verification.mobile.demo_code}</b></> : null}</div>
+          <div className="alert alert-warn small">Sandbox mode: no real SMS/email is sent. {result.verification?.email?.demo_token ? <>Demo email token: <code style={{wordBreak:'break-all'}}>{result.verification.email.demo_token}</code></> : null} {result.verification?.mobile?.demo_code ? <> Demo mobile code: <b>{result.verification.mobile.demo_code}</b></> : null}</div>
           <div className="row gap-sm wrap">
             <Link className="btn btn-primary" to="/verify">Verify now</Link>
             <button className="btn btn-outline" onClick={() => nav(role === 'owner' ? '/owner' : '/', { replace: true })}>Continue</button>
@@ -124,8 +199,8 @@ export function ForgotPassword() {
   const [error, setError] = useState(null);
   const submit = async (e) => { e.preventDefault(); setError(null); try { setResult(await api('/auth/forgot-password', { method:'POST', body:{ email } })); } catch (err) { setError(err); } };
   return <div className="container page auth-page"><div className="card auth-card"><h1>Reset password</h1><ErrorBox error={error} />
-    {result ? <div className="alert alert-success">{result.message} {result.delivery?.demo_reset_token && <><div className="small mt-sm">Sandbox reset token: <code>{result.delivery.demo_reset_token}</code></div><Link className="btn btn-primary btn-sm mt-sm" to={`/reset-password?token=${encodeURIComponent(result.delivery.demo_reset_token)}`}>Use reset token</Link></>}</div>
-    : <form className="form" onSubmit={submit}><label>Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label><button className="btn btn-primary">Generate reset token</button></form>}
+    {result ? <div className="alert alert-success">{result.message} {result.delivery?.demo_reset_token && <><div className="small mt-sm">Sandbox reset token: <code style={{wordBreak:'break-all'}}>{result.delivery.demo_reset_token}</code></div><Link className="btn btn-primary btn-sm mt-sm" to={`/reset-password?token=${encodeURIComponent(result.delivery.demo_reset_token)}`}>Use reset token</Link></>}</div>
+    : <form className="form" onSubmit={submit}><label>Email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label><button className="btn btn-primary">Generate reset</button></form>}
     <p className="small center"><Link to="/login">Back to sign in</Link></p></div></div>;
 }
 
@@ -142,20 +217,29 @@ export function ResetPassword() {
 }
 
 export function VerifyContact() {
-  const [channel, setChannel] = useState('email');
-  const [destination, setDestination] = useState('');
-  const [code, setCode] = useState('');
+  const params = new URLSearchParams(window.location.search);
+  const [channel, setChannel] = useState(params.get('channel') || 'email');
+  const [destination, setDestination] = useState(params.get('email') || '');
+  const [code, setCode] = useState(params.get('token') || '');
   const [delivery, setDelivery] = useState(null);
   const [msg, setMsg] = useState(null);
   const [error, setError] = useState(null);
-  const request = async () => { setError(null); setMsg(null); try { const d = await api('/auth/verify/request',{method:'POST', body:{channel, destination: destination||undefined}}); setDelivery(d.delivery); setMsg(`Code requested for ${d.destination_masked}.`);} catch(err){setError(err);} };
-  const confirm = async (e) => { e.preventDefault(); setError(null); try { await api('/auth/verify/confirm',{method:'POST', body:{channel, destination: destination||undefined, code}}); setMsg('Verification confirmed.'); } catch(err){setError(err);} };
-  return <div className="container page auth-page"><div className="card auth-card"><h1>Verify contact</h1><p className="muted small">Sandbox mode: codes are generated locally and not sent by real SMS/email.</p><ErrorBox error={error} />{msg && <div className="alert alert-success">{msg}</div>}
+
+  useEffect(() => { if (params.get('token') && params.get('channel') === 'email') { /* allow manual confirm */ } }, []);
+
+  const request = async () => { setError(null); setMsg(null); try { const d = await api('/auth/verify/request',{method:'POST', body:{channel, destination: destination||undefined}}); setDelivery(d.delivery); setMsg(`Verification requested for ${d.destination_masked || destination}.`);} catch(err){setError(err);} };
+  const confirm = async (e) => { e.preventDefault(); setError(null); try { 
+      if (channel === 'email') await api('/auth/verify/email/confirm', { method:'POST', body:{ token: code } });
+      else await api('/auth/verify/confirm',{method:'POST', body:{channel, destination: destination||undefined, code}});
+      setMsg('Verification confirmed.');
+    } catch(err){ setError(err);} };
+  return <div className="container page auth-page"><div className="card auth-card"><h1>Verify contact</h1><p className="muted small">Email uses a verification token/link. Mobile uses a 6-digit OTP. In sandbox mode codes/tokens are shown by the API (no real SMS/email sent).</p><ErrorBox error={error} />{msg && <div className="alert alert-success">{msg}</div>}
     <div className="form">
       <label>Channel<select value={channel} onChange={e=>setChannel(e.target.value)}><option value="email">Email</option><option value="mobile">Mobile</option></select></label>
       <label>Destination (optional, defaults to account value)<input value={destination} onChange={e=>setDestination(e.target.value)} placeholder={channel==='email'?'you@example.com':'+91...'} /></label>
-      <button className="btn btn-outline" type="button" onClick={request}>Send sandbox code</button>
+      <button className="btn btn-outline" type="button" onClick={request}>Send verification</button>
+      {delivery?.demo_token && <div className="alert alert-warn small">Demo email token: <code style={{wordBreak:'break-all'}}>{delivery.demo_token}</code></div>}
       {delivery?.demo_code && <div className="alert alert-warn small">Demo code: <b>{delivery.demo_code}</b></div>}
-      <form onSubmit={confirm} className="form"><label>Code<input value={code} onChange={e=>setCode(e.target.value)} required /></label><button className="btn btn-primary">Confirm code</button></form>
+      <form onSubmit={confirm} className="form"><label>{channel==='email' ? 'Email verification token' : 'Mobile OTP code'}<input value={code} onChange={e=>setCode(e.target.value)} required /></label><button className="btn btn-primary">Confirm</button></form>
     </div></div></div>;
 }

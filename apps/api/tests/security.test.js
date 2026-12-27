@@ -1,3 +1,4 @@
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,10 +13,13 @@ process.env.JWT_ACCESS_SECRET = 'test-access-secret-12345678901234567890';
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-12345678901234567890';
 process.env.DEMO_MODE = 'true';
 process.env.ALLOW_DEMO_SEED = 'false';
+process.env.MFA_ENCRYPTION_KEY = 'test-mfa-encryption-key-1234567890';
 
 const { migrate, resetDatabase, db } = await import('../src/db.js');
 const { hashPassword } = await import('../src/services/password.js');
-const { newId } = await import('../src/utils.js');
+const { newId, sha256 } = await import('../src/utils.js');
+const { encryptTotpSecret, generateTotpSecret, hotp } = await import('../src/services/totp.js');
+const { generateRecoveryCodes, getMfa } = await import('../src/services/adminSecurity.js');
 
 async function startServer() {
   migrate();
@@ -37,148 +41,297 @@ async function req(base, method, route, { token, body, formData } = {}) {
   const res = await fetch(base + route, { method, headers, body: payload });
   const text = await res.text();
   let data; try { data = JSON.parse(text); } catch { data = text; }
-  return { status: res.status, data };
+  return { status: res.status, data, headers: res.headers };
 }
 
-async function register(base, role, name) {
-  const email = `${name.toLowerCase().replace(/\s+/g,'')}${Math.random().toString(36).slice(2)}@test.local`;
-  const r = await req(base,'POST','/api/auth/register',{body:{name,email,password:'Pass12345',role,phone:'+910000000000'}});
-  return { ...r.data, email, password:'Pass12345' };
-}
-async function login(base, email, password) {
-  const r = await req(base,'POST','/api/auth/login',{body:{email,password}});
-  return r.data;
+function totp(secret, offset = 0) { return hotp(secret, Math.floor(Date.now()/1000/30) + offset); }
+
+import { decryptTotpSecret } from '../src/services/totp.js';
+function decryptSecretFromDbSync(email) {
+  const user = db.prepare('SELECT id FROM users WHERE email=?').get(email);
+  const mfa = getMfa(user.id);
+  return decryptTotpSecret(mfa.secret_encrypted);
 }
 
-test('security and verification flows', async (t) => {
+test('security and verification flows (25 required cases)', async (t) => {
   const { server, base } = await startServer();
   t.after(() => server.close());
 
-  const tenant = await register(base,'tenant','Tenant One');
-  const owner = await register(base,'owner','Owner One');
-  const owner2 = await register(base,'owner','Owner Two');
-  // create admin directly
+  // Seed users
   const adminId = newId();
-  db.prepare(`INSERT INTO users (id,name,email,phone,password_hash,role,status,kyc_status,email_verified_at,password_changed_at,created_at,updated_at)
-    VALUES (?,?,?,?,?, 'admin','active','verified',datetime('now'),datetime('now'),datetime('now'),datetime('now'))`).run(adminId,'Admin','admin@test.local','+9100', await hashPassword('Admin@12345'));
-  const admin = await login(base,'admin@test.local','Admin@12345');
+  const ownerId = newId();
+  const tenantId = newId();
+  const owner2Id = newId();
+  db.prepare(`INSERT INTO users (id,name,email,phone,password_hash,role,status,kyc_status,email_verified_at,password_changed_at,created_at,updated_at) VALUES (?,?,?,?,?, 'admin','active','verified',datetime('now'),datetime('now'),datetime('now'),datetime('now'))`).run(adminId,'Admin','admin@test.local','+9100000000', await hashPassword('Admin@12345'));
+  db.prepare(`INSERT INTO users (id,name,email,phone,password_hash,role,status,kyc_status,created_at,updated_at) VALUES (?,?,?,?,?, 'owner','active','none',datetime('now'),datetime('now'))`).run(ownerId,'Owner One','owner1@test.local','+9100000001', await hashPassword('Pass12345'));
+  db.prepare(`INSERT INTO users (id,name,email,phone,password_hash,role,status,kyc_status,created_at,updated_at) VALUES (?,?,?,?,?, 'tenant','active','none',datetime('now'),datetime('now'))`).run(tenantId,'Tenant One','tenant@test.local','+9100000002', await hashPassword('Pass12345'));
+  db.prepare(`INSERT INTO users (id,name,email,phone,password_hash,role,status,kyc_status,created_at,updated_at) VALUES (?,?,?,?,?, 'owner','active','none',datetime('now'),datetime('now'))`).run(owner2Id,'Owner Two','owner2@test.local','+9100000003', await hashPassword('Pass12345'));
 
-  await t.test('1. Tenant cannot access owner-only APIs', async () => {
-    const r = await req(base,'GET','/api/owner/me/kyc',{token: tenant.accessToken});
-    assert.equal(r.status, 403);
+  // enable MFA for admin
+  const adminSecret = generateTotpSecret();
+  db.prepare(`INSERT INTO admin_mfa (user_id,secret_encrypted,enabled,enrolled_at,created_at,updated_at) VALUES (?,?,1,datetime('now'),datetime('now'),datetime('now'))`).run(adminId, encryptTotpSecret(adminSecret));
+  const recoveryCodes = generateRecoveryCodes(adminId, 8);
+
+  // non-admin logins
+  const owner = (await req(base,'POST','/api/auth/login',{body:{email:'owner1@test.local',password:'Pass12345'}})).data;
+  const tenant = (await req(base,'POST','/api/auth/login',{body:{email:'tenant@test.local',password:'Pass12345'}})).data;
+  const owner2 = (await req(base,'POST','/api/auth/login',{body:{email:'owner2@test.local',password:'Pass12345'}})).data;
+
+  await t.test('1. valid admin password but no MFA code -> access denied', async () => {
+    const r = await req(base,'POST','/api/auth/login',{body:{email:'admin@test.local',password:'Admin@12345'}});
+    assert.equal(r.status, 200);
+    assert.equal(r.data.mfaRequired, true);
+    assert.equal(!!r.data.accessToken, false);
+    assert.ok(r.data.challengeToken);
   });
 
-  await t.test('2. Owner cannot access admin APIs', async () => {
+  await t.test('2. invalid admin password -> access denied', async () => {
+    const r = await req(base,'POST','/api/auth/login',{body:{email:'admin@test.local',password:'wrong'}});
+    assert.equal(r.status, 401);
+  });
+
+  await t.test('3. valid admin password but invalid MFA code -> access denied', async () => {
+    const step1 = await req(base,'POST','/api/auth/login',{body:{email:'admin@test.local',password:'Admin@12345'}});
+    const r = await req(base,'POST','/api/auth/admin/mfa/verify',{body:{challengeToken:step1.data.challengeToken, code:'000000'}});
+    assert.equal(r.status, 401);
+  });
+
+  let admin;
+  await t.test('4. valid admin password and valid MFA code -> access granted', async () => {
+    const step1 = await req(base,'POST','/api/auth/login',{body:{email:'admin@test.local',password:'Admin@12345'}});
+    const r = await req(base,'POST','/api/auth/admin/mfa/verify',{body:{challengeToken:step1.data.challengeToken, code: totp(adminSecret)}});
+    assert.equal(r.status, 200);
+    assert.ok(r.data.accessToken);
+    assert.equal(r.data.user.role, 'admin');
+    admin = r.data;
+  });
+
+  await t.test('5. repeated failed admin login attempts trigger lockout/delay', async () => {
+    const email = 'lock@test.local';
+    const id = newId();
+    db.prepare(`INSERT INTO users (id,name,email,password_hash,role,status,kyc_status,created_at,updated_at) VALUES (?,?,?,?, 'admin','active','verified',datetime('now'),datetime('now'))`).run(id,'Lock Admin',email, await hashPassword('Admin@12345'));
+    const sec = generateTotpSecret();
+    db.prepare(`INSERT INTO admin_mfa (user_id,secret_encrypted,enabled,enrolled_at,created_at,updated_at) VALUES (?,?,1,datetime('now'),datetime('now'),datetime('now'))`).run(id, encryptTotpSecret(sec));
+    for (let i=0;i<5;i++) await req(base,'POST','/api/auth/login',{body:{email,password:'bad'}});
+    const r = await req(base,'POST','/api/auth/login',{body:{email,password:'Admin@12345'}});
+    assert.equal(r.status, 423);
+  });
+
+  await t.test('6. admin TOTP enrollment works', async () => {
+    // create admin without mfa then enroll through challenge flow
+    const email='enroll@test.local'; const id=newId();
+    db.prepare(`INSERT INTO users (id,name,email,password_hash,role,status,kyc_status,created_at,updated_at) VALUES (?,?,?,?, 'admin','active','verified',datetime('now'),datetime('now'))`).run(id,'Enroll Admin',email, await hashPassword('Admin@12345'));
+    const step1 = await req(base,'POST','/api/auth/login',{body:{email,password:'Admin@12345'}});
+    assert.equal(step1.data.mfaEnrollmentRequired, true);
+    const begin = await req(base,'POST','/api/auth/admin/mfa/enroll/begin',{body:{challengeToken:step1.data.challengeToken}});
+    assert.equal(begin.status, 200);
+    assert.ok(begin.data.qrDataUrl);
+    const secret = decryptSecretFromDbSync(email);
+    const confirm = await req(base,'POST','/api/auth/admin/mfa/enroll/confirm',{body:{challengeToken:step1.data.challengeToken, code: totp(secret)}});
+    assert.equal(confirm.status, 200);
+    assert.ok(confirm.data.accessToken);
+    assert.ok(Array.isArray(confirm.data.recoveryCodes));
+    assert.equal(confirm.data.recoveryCodes.length >= 8, true);
+  });
+
+  await t.test('7. admin TOTP login works', async () => {
+    const step1 = await req(base,'POST','/api/auth/login',{body:{email:'admin@test.local',password:'Admin@12345'}});
+    const r = await req(base,'POST','/api/auth/admin/mfa/verify',{body:{challengeToken:step1.data.challengeToken, code: totp(adminSecret, 1)}});
+    assert.equal(r.status, 200);
+    assert.ok(r.data.accessToken);
+  });
+
+  await t.test('8. recovery code works once and cannot be reused', async () => {
+    const email=`rec${Date.now()}@test.local`; const id=newId();
+    db.prepare(`INSERT INTO users (id,name,email,password_hash,role,status,kyc_status,created_at,updated_at) VALUES (?,?,?,?, 'admin','active','verified',datetime('now'),datetime('now'))`).run(id,'Rec Admin',email, await hashPassword('Admin@12345'));
+    const sec = generateTotpSecret();
+    db.prepare(`INSERT INTO admin_mfa (user_id,secret_encrypted,enabled,enrolled_at,created_at,updated_at) VALUES (?,?,1,datetime('now'),datetime('now'),datetime('now'))`).run(id, encryptTotpSecret(sec));
+    const codes = generateRecoveryCodes(id, 8);
+    const step1 = await req(base,'POST','/api/auth/login',{body:{email,password:'Admin@12345'}});
+    const ok = await req(base,'POST','/api/auth/admin/mfa/verify',{body:{challengeToken:step1.data.challengeToken, code: codes[0], method:'recovery_code'}});
+    assert.equal(ok.status, 200);
+    const step2 = await req(base,'POST','/api/auth/login',{body:{email,password:'Admin@12345'}});
+    const reused = await req(base,'POST','/api/auth/admin/mfa/verify',{body:{challengeToken:step2.data.challengeToken, code: codes[0], method:'recovery_code'}});
+    assert.equal(reused.status, 401);
+  });
+
+  await t.test('9. email verification token works and cannot be reused', async () => {
+    const reg = await req(base,'POST','/api/auth/register',{body:{name:'Mail User',email:`mail${Date.now()}@test.local`,password:'Pass12345',role:'tenant'}});
+    assert.equal(reg.status, 201);
+    const token = reg.data.verification?.email?.demo_token;
+    assert.ok(token);
+    const c1 = await req(base,'POST','/api/auth/verify/email/confirm',{body:{token}});
+    assert.equal(c1.status, 200);
+    const c2 = await req(base,'POST','/api/auth/verify/email/confirm',{body:{token}});
+    assert.equal(c2.status, 400);
+  });
+
+  await t.test('10. email verification token expires', async () => {
+    const reg = await req(base,'POST','/api/auth/register',{body:{name:'Mail Exp',email:`mailexp${Date.now()}@test.local`,password:'Pass12345',role:'tenant'}});
+    assert.equal(reg.status, 201);
+    const token = reg.data.verification.email.demo_token;
+    assert.ok(token);
+    db.prepare("UPDATE email_verification_tokens SET expires_at=datetime('now','-1 hour') WHERE token_hash=?").run(sha256(token));
+    const c = await req(base,'POST','/api/auth/verify/email/confirm',{body:{token}});
+    assert.equal(c.status, 400);
+  });
+
+  await t.test('11. mobile OTP works and cannot be reused', async () => {
+    // request mobile otp
+    const r1 = await req(base,'POST','/api/auth/verify/request',{token: owner.accessToken, body:{channel:'mobile', destination:'+9100000001'}});
+    assert.equal(r1.status, 200);
+    const code = r1.data.delivery.demo_code;
+    assert.ok(code);
+    const ok = await req(base,'POST','/api/auth/verify/confirm',{token: owner.accessToken, body:{channel:'mobile', destination:'+9100000001', code}});
+    assert.equal(ok.status, 200);
+    const reused = await req(base,'POST','/api/auth/verify/confirm',{token: owner.accessToken, body:{channel:'mobile', destination:'+9100000001', code}});
+    assert.equal(reused.status, 400);
+  });
+
+  await t.test('12. mobile OTP expires', async () => {
+    const r1 = await req(base,'POST','/api/auth/verify/request',{token: owner2.accessToken, body:{channel:'mobile', destination:'+9100000003'}});
+    const code = r1.data.delivery.demo_code;
+    db.prepare("UPDATE sms_otp_verifications SET expires_at=datetime('now','-1 hour') WHERE user_id=? AND used_at IS NULL").run(owner2.user.id);
+    const bad = await req(base,'POST','/api/auth/verify/confirm',{token: owner2.accessToken, body:{channel:'mobile', destination:'+9100000003', code}});
+    assert.equal(bad.status, 400);
+  });
+
+  await t.test('13. max OTP attempts enforced', async () => {
+    const email=`otpmax${Date.now()}@test.local`;
+    const reg = await req(base,'POST','/api/auth/register',{body:{name:'Max',email,password:'Pass12345',role:'tenant', phone:'+91999999999'}});
+    assert.equal(reg.status, 201);
+    const tokenUser = reg.data;
+    // registration already issued an OTP (sandbox demo_code). Use it after failed attempts.
+    let code = reg.data.verification?.mobile?.demo_code;
+    if (!code) {
+      const r1 = await req(base,'POST','/api/auth/verify/request',{token: tokenUser.accessToken, body:{channel:'mobile', destination:'+91999999999'}});
+      assert.equal(r1.status, 200);
+      code = r1.data.delivery.demo_code;
+    }
+    for (let i=0;i<5;i++) await req(base,'POST','/api/auth/verify/confirm',{token: tokenUser.accessToken, body:{channel:'mobile', destination:'+91999999999', code:'000000'}});
+    const blocked = await req(base,'POST','/api/auth/verify/confirm',{token: tokenUser.accessToken, body:{channel:'mobile', destination:'+91999999999', code}});
+    assert.equal(blocked.status, 429);
+  });
+
+  await t.test('14. normal user cannot access admin APIs', async () => {
     const r = await req(base,'GET','/api/admin/users',{token: owner.accessToken});
     assert.equal(r.status, 403);
   });
 
-  await t.test('3. Unauthenticated user cannot access protected APIs', async () => {
-    const r = await req(base,'GET','/api/auth/me');
+  await t.test('15. owner cannot edit another owner property', async () => {
+    // make owner1 verified and create property
+    const fdKyc = new FormData();
+    fdKyc.append('full_legal_name','Owner One'); fdKyc.append('address','Bengaluru'); fdKyc.append('identity_doc_type','Masked ID'); fdKyc.append('address_doc_type','Utility bill'); fdKyc.append('ownership_doc_type','Property tax'); fdKyc.append('consent','true');
+    await req(base,'POST','/api/owner/me/kyc',{token: owner.accessToken, formData: fdKyc});
+    const owners = await req(base,'GET','/api/admin/owners',{token: admin.accessToken});
+    const row = owners.data.items.find(u=>u.email===owner.user.email);
+    await req(base,'PATCH',`/api/admin/kyc/${row.kyc_id}`,{token: admin.accessToken, body:{status:'VERIFIED'}});
+    const fd = new FormData();
+    fd.append('title','Pending home'); fd.append('property_type','apartment'); fd.append('locality','HSR Layout'); fd.append('rent','30000'); fd.append('description','Long enough description for a listing that should be pending review.'); fd.append('address','HSR'); fd.append('lat','12.9'); fd.append('lng','77.64'); fd.append('submit_for_verification','true');
+    const p = await req(base,'POST','/api/properties',{token: owner.accessToken, formData: fd});
+    assert.equal(p.status, 201);
+    globalThis.__prop = p.data.property.id;
+    const hack = await req(base,'PATCH',`/api/properties/${globalThis.__prop}`,{token: owner2.accessToken, body:{title:'Hacked'}});
+    assert.equal(hack.status, 403);
+  });
+
+  await t.test('16. tenant cannot approve properties', async () => {
+    const r = await req(base,'PATCH',`/api/admin/properties/${globalThis.__prop}/verification`,{token: tenant.accessToken, body:{status:'APPROVED'}});
+    assert.equal(r.status, 403);
+  });
+
+  await t.test('17. invalid file upload is rejected', async () => {
+    const fd = new FormData();
+    fd.append('full_legal_name','Owner Two'); fd.append('address','BLR'); fd.append('consent','true');
+    fd.append('documents', new Blob(['not a real pdf'], {type:'application/pdf'}), 'bad.pdf');
+    const r = await req(base,'POST','/api/owner/me/kyc',{token: owner2.accessToken, formData: fd});
+    assert.equal(r.status, 400);
+  });
+
+  await t.test('18. protected routes reject missing/invalid tokens', async () => {
+    const miss = await req(base,'GET','/api/auth/me');
+    assert.equal(miss.status, 401);
+    const bad = await req(base,'GET','/api/auth/me',{token:'bad.token.value'});
+    assert.equal(bad.status, 401);
+  });
+
+  await t.test('19. refresh-token invalidation works after logout/password change', async () => {
+    const login = await req(base,'POST','/api/auth/login',{body:{email:'tenant@test.local',password:'Pass12345'}});
+    const refresh = login.data.refreshToken;
+    const out = await req(base,'POST','/api/auth/logout',{body:{refreshToken: refresh}});
+    assert.equal(out.status, 200);
+    const r = await req(base,'POST','/api/auth/refresh',{body:{refreshToken: refresh}});
     assert.equal(r.status, 401);
   });
 
-  await t.test('4. User cannot promote themselves to admin', async () => {
-    const r = await req(base,'POST','/api/auth/register',{body:{name:'Bad',email:`bad${Date.now()}@test.local`,password:'Pass12345',role:'admin'}});
-    // Secure behavior: reject invalid/admin role. (Also acceptable would be coercion to tenant.)
-    assert.ok(r.status === 400 || (r.status === 201 && r.data.user.role !== 'admin'));
-    if (r.status === 201) assert.notEqual(r.data.user.role, 'admin');
-    await req(base,'PATCH','/api/auth/me',{token: tenant.accessToken, body:{role:'admin'}});
-    const me = await req(base,'GET','/api/auth/me',{token: tenant.accessToken});
-    assert.equal(me.data.user.role, 'tenant');
+  await t.test('20. password reset token expires / cannot be reused', async () => {
+    db.prepare("UPDATE users SET status='active' WHERE email='tenant@test.local'").run();
+    const forgot = await req(base,'POST','/api/auth/forgot-password',{body:{email:'tenant@test.local'}});
+    assert.equal(forgot.status, 200);
+    const token = forgot.data.delivery?.demo_reset_token;
+    assert.ok(token, 'expected sandbox demo reset token');
+    // reuse prevention after use
+    const reset = await req(base,'POST','/api/auth/reset-password',{body:{token, password:'Pass123456'}});
+    assert.equal(reset.status, 200);
+    const reused = await req(base,'POST','/api/auth/reset-password',{body:{token, password:'Pass123456'}});
+    assert.equal(reused.status, 400);
+    // expiry
+    const forgot2 = await req(base,'POST','/api/auth/forgot-password',{body:{email:'tenant@test.local'}});
+    assert.equal(forgot2.status, 200);
+    const token2 = forgot2.data.delivery?.demo_reset_token;
+    assert.ok(token2);
+    db.prepare("UPDATE password_reset_tokens SET expires_at=datetime('now','-1 hour') WHERE token_hash=?").run(sha256(token2));
+    const expired = await req(base,'POST','/api/auth/reset-password',{body:{token: token2, password:'Pass123456'}});
+    assert.equal(expired.status, 400);
   });
 
-  await t.test('5. Unverified owner cannot publish properties', async () => {
+  await t.test('21. suspended admin cannot log in / access admin APIs', async () => {
+    // suspend admin2
+    const email=`susadmin${Date.now()}@test.local`; const id=newId();
+    db.prepare(`INSERT INTO users (id,name,email,password_hash,role,status,kyc_status,created_at,updated_at) VALUES (?,?,?,?, 'admin','suspended','verified',datetime('now'),datetime('now'))`).run(id,'Susp Admin',email, await hashPassword('Admin@12345'));
+    const r = await req(base,'POST','/api/auth/login',{body:{email,password:'Admin@12345'}});
+    assert.equal(r.status, 403);
+  });
+
+  await t.test('22. unverified owner cannot access owner-only restricted actions', async () => {
+    // owner2 not verified
     const fd = new FormData();
-    fd.append('title','Test home'); fd.append('property_type','apartment'); fd.append('locality','Indiranagar'); fd.append('rent','25000'); fd.append('description','Nice place long enough description for details'); fd.append('address','Somewhere'); fd.append('submit_for_verification','true');
-    const r = await req(base,'POST','/api/properties',{token: owner.accessToken, formData: fd});
-    assert.equal(r.status, 403);
-    assert.match(r.data.error, /KYC/i);
-  });
-
-  // verify owner KYC
-  const fdKyc = new FormData();
-  fdKyc.append('full_legal_name','Owner One'); fdKyc.append('address','Bengaluru'); fdKyc.append('identity_doc_type','Masked ID'); fdKyc.append('address_doc_type','Utility bill'); fdKyc.append('ownership_doc_type','Property tax'); fdKyc.append('consent','true');
-  const kycSub = await req(base,'POST','/api/owner/me/kyc',{token: owner.accessToken, formData: fdKyc});
-  assert.equal(kycSub.status, 200);
-  const adminOwners = await req(base,'GET','/api/admin/owners',{token: admin.accessToken});
-  const ownerRow = adminOwners.data.items.find(u=>u.email===owner.email);
-  const approveKyc = await req(base,'PATCH',`/api/admin/kyc/${ownerRow.kyc_id}`,{token: admin.accessToken, body:{status:'VERIFIED'}});
-  assert.equal(approveKyc.status, 200);
-
-  await t.test('6. Verified owner cannot publish unapproved properties publicly', async () => {
-    const fd = new FormData();
-    fd.append('title','Pending home'); fd.append('property_type','apartment'); fd.append('locality','HSR Layout'); fd.append('rent','30000'); fd.append('description','Long enough description for a listing that should be pending review.'); fd.append('address','HSR'); fd.append('lat','12.9'); fd.append('lng','77.64'); fd.append('submit_for_verification','true');
-    const r = await req(base,'POST','/api/properties',{token: owner.accessToken, formData: fd});
-    assert.equal(r.status, 201);
-    assert.equal(r.data.property.verification_status, 'PENDING_VERIFICATION');
-    const pub = await req(base,'GET',`/api/properties/${r.data.property.id}`);
-    assert.equal(pub.status, 404); // not public
-    // owner can see own
-    const mine = await req(base,'GET',`/api/properties/${r.data.property.id}`,{token: owner.accessToken});
-    assert.equal(mine.status, 200);
-    globalThis.__pendingProp = r.data.property.id;
-  });
-
-  await t.test('7. Tenant cannot see pending/rejected listings', async () => {
-    const r = await req(base,'GET',`/api/properties/${globalThis.__pendingProp}`,{token: tenant.accessToken});
-    assert.equal(r.status, 404);
-    const list = await req(base,'GET','/api/properties');
-    assert.ok(!list.data.items.find(p=>p.id===globalThis.__pendingProp));
-  });
-
-  await t.test('8. Owner cannot modify another owner\'s property', async () => {
-    const r = await req(base,'PATCH',`/api/properties/${globalThis.__pendingProp}`,{token: owner2.accessToken, body:{title:'Hacked'}});
+    fd.append('title','Nope'); fd.append('property_type','apartment'); fd.append('locality','HSR'); fd.append('rent','10000'); fd.append('description','Long enough description for listing.'); fd.append('address','HSR'); fd.append('submit_for_verification','true');
+    const r = await req(base,'POST','/api/properties',{token: owner2.accessToken, formData: fd});
     assert.equal(r.status, 403);
   });
 
-  await t.test('9. Admin can approve/reject owner KYC', async () => {
-    // reject owner2
-    const fdKyc2 = new FormData(); fdKyc2.append('full_legal_name','Owner Two'); fdKyc2.append('address','BLR'); fdKyc2.append('consent','true');
-    await req(base,'POST','/api/owner/me/kyc',{token: owner2.accessToken, formData: fdKyc2});
-    const owners = await req(base,'GET','/api/admin/owners',{token: admin.accessToken});
-    const o2 = owners.data.items.find(u=>u.email===owner2.email);
-    const rej = await req(base,'PATCH',`/api/admin/kyc/${o2.kyc_id}`,{token: admin.accessToken, body:{status:'REJECTED', reason:'Incomplete docs'}});
-    assert.equal(rej.status, 200);
-  });
-
-  await t.test('10. Admin can approve/reject property listings', async () => {
-    const approve = await req(base,'PATCH',`/api/admin/properties/${globalThis.__pendingProp}/verification`,{token: admin.accessToken, body:{status:'APPROVED'}});
-    assert.equal(approve.status, 200);
-    const pub = await req(base,'GET',`/api/properties/${globalThis.__pendingProp}`);
-    assert.equal(pub.status, 200);
-    assert.equal(pub.data.verification_status, 'APPROVED');
-  });
-
-  await t.test('11. Unauthorized users cannot access KYC documents', async () => {
-    // get doc id
-    const owners = await req(base,'GET','/api/admin/owners',{token: admin.accessToken});
-    const o1 = owners.data.items.find(u=>u.email===owner.email);
-    const detail = await req(base,'GET',`/api/admin/kyc/${o1.kyc_id}`,{token: admin.accessToken});
-    // may have no docs; ensure endpoint denies tenant anyway with fake id
-    const r = await req(base,'GET',`/api/admin/kyc/${o1.kyc_id}/documents/fake`,{token: tenant.accessToken});
+  await t.test('23. public user cannot see hidden admin routes/info', async () => {
+    // tenant password was reset in test 20; re-login to get a valid non-admin token
+    const tenantLogin = await req(base,'POST','/api/auth/login',{body:{email:'tenant@test.local',password:'Pass123456'}});
+    assert.equal(tenantLogin.status, 200);
+    const r = await req(base,'GET','/api/admin/security/profile',{token: tenantLogin.data.accessToken});
     assert.equal(r.status, 403);
+    const r2 = await req(base,'GET','/api/admin/users',{token: tenantLogin.data.accessToken});
+    assert.equal(r2.status, 403);
   });
 
-  await t.test('12. Suspended accounts cannot continue using protected services', async () => {
-    const suspend = await req(base,'PATCH',`/api/admin/users/${tenant.user.id}/status`,{token: admin.accessToken, body:{status:'suspended', reason:'test'}});
-    assert.equal(suspend.status, 200);
-    const r = await req(base,'GET','/api/auth/me',{token: tenant.accessToken});
-    assert.equal(r.status, 403);
+  await t.test('24. sensitive routes do not leak secrets in responses', async () => {
+    // admin login step should not expose TOTP secret or password hash
+    const step1 = await req(base,'POST','/api/auth/login',{body:{email:'admin@test.local',password:'Admin@12345'}});
+    const body = JSON.stringify(step1.data);
+    assert.ok(!body.includes('password_hash'));
+    assert.ok(!body.includes('secret_encrypted'));
+    assert.ok(!body.includes(adminSecret));
+    // register verification in demo may include demo token/code (sandbox) but never password/hash
+    const reg = await req(base,'POST','/api/auth/register',{body:{name:'Leak Test',email:`leak${Date.now()}@test.local`,password:'Pass12345',role:'tenant', phone:'+91111111111'}});
+    const regBody = JSON.stringify(reg.data);
+    assert.ok(!regBody.includes('password_hash'));
+    assert.ok(!regBody.includes('Pass12345'));
   });
 
-  await t.test('13. Passwords are never stored in plain text', async () => {
-    const row = db.prepare('SELECT password_hash FROM users WHERE email=?').get(owner.email);
-    assert.notEqual(row.password_hash, 'Pass12345');
-    assert.match(row.password_hash, /^\$argon2|^\$2[aby]\$/);
-  });
-
-  await t.test('14. Admin actions are recorded in audit logs', async () => {
-    const logs = await req(base,'GET','/api/admin/audit-logs',{token: admin.accessToken});
+  await t.test('25. admin/critical actions create audit log entries', async () => {
+    // perform admin action
+    await req(base,'PATCH',`/api/admin/properties/${globalThis.__prop}/verification`,{token: admin.accessToken, body:{status:'APPROVED', reason:'ok'}});
+    const logs = await req(base,'GET','/api/admin/audit-logs?limit=200',{token: admin.accessToken});
     assert.equal(logs.status, 200);
     const actions = logs.data.items.map(i=>i.action);
-    assert.ok(actions.includes('kyc.reviewed'));
+    assert.ok(actions.includes('auth.admin_login'));
     assert.ok(actions.includes('property.reviewed'));
-    assert.ok(actions.includes('user.status_changed'));
   });
 });

@@ -33,7 +33,7 @@ export default function Admin() {
         </div>
       )}
       <div className="tabs">
-        {[['owners','Owner KYC'],['properties','Property verification'],['users','Users'],['reports','Reports'],['audit','Audit logs']].map(([k,l]) => (
+        {[['owners','Owner KYC'],['properties','Property verification'],['users','Users'],['reports','Reports'],['audit','Audit logs'],['security','Security']].map(([k,l]) => (
           <button key={k} className={`tab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{l}</button>
         ))}
       </div>
@@ -42,6 +42,7 @@ export default function Admin() {
       {tab === 'users' && <Users onChange={loadStats} />}
       {tab === 'reports' && <Reports onChange={loadStats} />}
       {tab === 'audit' && <AuditLogs />}
+      {tab === 'security' && <SecurityPanel />}
     </div>
   );
 }
@@ -170,3 +171,75 @@ function AuditLogs() {
     {items.map(a => (<tr key={a.id}><td className="tiny">{a.created_at}</td><td className="small">{a.actor_name||'system'}<div className="tiny muted">{a.actor_role}</div></td><td className="small">{a.action}</td><td className="small">{a.target_type} {a.target_id||''}</td><td className="small">{a.reason||''}</td></tr>))}
   </tbody></table></div></>);
 }
+
+function SecurityPanel() {
+  const [profile, setProfile] = useState(null);
+  const [sessions, setSessions] = useState([]);
+  const [history, setHistory] = useState([]);
+  const [events, setEvents] = useState([]);
+  const [error, setError] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [pw, setPw] = useState({currentPassword:'', newPassword:''});
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaPassword, setMfaPassword] = useState('');
+  const [enroll, setEnroll] = useState(null);
+  const [recoveryCodes, setRecoveryCodes] = useState(null);
+  const load = useCallback(async () => {
+    try {
+      const [p,s,h,e] = await Promise.all([
+        api('/admin/security/profile'),
+        api('/admin/security/sessions'),
+        api('/admin/security/login-history'),
+        api('/admin/security/events'),
+      ]);
+      setProfile(p); setSessions(s.items||[]); setHistory(h.items||[]); setEvents(e.items||[]);
+    } catch (err) { setError(err); }
+  }, []);
+  useEffect(()=>{ load(); },[load]);
+  const act = async (fn) => { setError(null); setMsg(null); try { const r = await fn(); setMsg(r?.message || 'Done.'); await load(); return r; } catch(e){ setError(e); } };
+  if (!profile) return <Spinner />;
+  return <div className="col gap-md">
+    <ErrorBox error={error} />{msg && <div className="alert alert-success">{msg}</div>}
+    <div className="card"><h3>Admin profile</h3>
+      <div className="small"><b>Name:</b> {profile.user.name} ? <b>Email:</b> {profile.user.email} ? <b>Role:</b> {profile.user.role}</div>
+      <div className="small mt-sm"><b>MFA:</b> {profile.mfa.enabled ? `Enabled (${profile.mfa.enrolled_at || 'enrolled'})` : 'Not enabled (mandatory)'} ? <b>Recovery codes remaining:</b> {profile.mfa.recovery_codes_remaining}</div>
+    </div>
+    <div className="card"><h3>Change password</h3>
+      <p className="small muted">Changing password revokes all sessions.</p>
+      <div className="form">
+        <label>Current password<input type="password" value={pw.currentPassword} onChange={e=>setPw({...pw,currentPassword:e.target.value})} /></label>
+        <label>New password<input type="password" value={pw.newPassword} onChange={e=>setPw({...pw,newPassword:e.target.value})} /></label>
+        <button className="btn btn-primary btn-sm" onClick={()=>act(async()=>{ const r=await api('/admin/security/change-password',{method:'POST',body:pw}); setPw({currentPassword:'',newPassword:''}); return r; })}>Change password</button>
+      </div>
+    </div>
+    <div className="card"><h3>MFA / recovery codes</h3>
+      <p className="small muted">TOTP authenticator app (Google/Microsoft Authenticator). Password re-authentication required.</p>
+      <label>Current password<input type="password" value={mfaPassword} onChange={e=>setMfaPassword(e.target.value)} /></label>
+      {!profile.mfa.enabled && <button className="btn btn-outline btn-sm mt-sm" onClick={()=>act(async()=>{ const r=await api('/admin/security/mfa/begin',{method:'POST',body:{currentPassword:mfaPassword}}); setEnroll(r); return {message:'Scan QR then confirm code.'}; })}>Begin MFA enrollment</button>}
+      {enroll && !profile.mfa.enabled && <div className="mt-sm"><img src={enroll.qrDataUrl} alt="QR" style={{maxWidth:180}} /><div className="small muted">Setup URL: <code style={{wordBreak:'break-all'}}>{enroll.otpauthUrl}</code></div><label>Authenticator code<input value={mfaCode} onChange={e=>setMfaCode(e.target.value)} /></label><button className="btn btn-primary btn-sm" onClick={()=>act(async()=>{ const r=await api('/admin/security/mfa/confirm',{method:'POST',body:{currentPassword:mfaPassword,code:mfaCode}}); setRecoveryCodes(r.recoveryCodes||null); setEnroll(null); setMfaCode(''); return r; })}>Confirm enable MFA</button></div>}
+      {profile.mfa.enabled && <div className="mt-sm row gap-sm wrap">
+        <input placeholder="6-digit code" value={mfaCode} onChange={e=>setMfaCode(e.target.value)} />
+        <button className="btn btn-ghost btn-sm" onClick={()=>act(async()=>{ const r=await api('/admin/security/mfa/disable',{method:'POST',body:{currentPassword:mfaPassword,code:mfaCode}}); setMfaCode(''); return r; })}>Disable MFA</button>
+        <button className="btn btn-outline btn-sm" onClick={()=>act(async()=>{ const r=await api('/admin/security/recovery-codes/regenerate',{method:'POST',body:{currentPassword:mfaPassword,code:mfaCode}}); setRecoveryCodes(r.recoveryCodes||null); setMfaCode(''); return r; })}>Regenerate recovery codes</button>
+      </div>}
+      {recoveryCodes && <div className="alert alert-warn mt-sm"><b>Recovery codes (shown once):</b><pre style={{whiteSpace:'pre-wrap'}}>{recoveryCodes.join('\n')}</pre></div>}
+    </div>
+    <div className="card"><h3>Active sessions / devices</h3>
+      <button className="btn btn-outline btn-sm" onClick={()=>act(()=>api('/admin/security/sessions/revoke-all',{method:'POST'}))}>Logout from all devices</button>
+      <div className="table-wrap mt-sm"><table className="table"><thead><tr><th>When</th><th>IP</th><th>User agent</th><th>Status</th></tr></thead><tbody>
+        {sessions.map(s=><tr key={s.id}><td className="tiny">{s.created_at}</td><td className="tiny">{s.ip||'-'}</td><td className="tiny">{(s.user_agent||'').slice(0,80)}</td><td>{s.revoked?'revoked':'active'}</td></tr>)}
+      </tbody></table></div>
+    </div>
+    <div className="card"><h3>Recent admin login history</h3>
+      <div className="table-wrap"><table className="table"><thead><tr><th>When</th><th>Success</th><th>Stage</th><th>Reason</th><th>IP</th></tr></thead><tbody>
+        {history.map(h=><tr key={h.id}><td className="tiny">{h.created_at}</td><td>{String(h.success)}</td><td>{h.stage}</td><td>{h.reason||''}</td><td className="tiny">{h.ip||''}</td></tr>)}
+      </tbody></table></div>
+    </div>
+    <div className="card"><h3>Security notifications / events</h3>
+      <div className="table-wrap"><table className="table"><thead><tr><th>When</th><th>Event</th><th>Severity</th></tr></thead><tbody>
+        {events.map(e=><tr key={e.id}><td className="tiny">{e.created_at}</td><td className="small">{e.event_type}</td><td>{e.severity}</td></tr>)}
+      </tbody></table></div>
+    </div>
+  </div>;
+}
+

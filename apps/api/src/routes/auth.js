@@ -1,15 +1,24 @@
+
 import { Router } from 'express';
 import { db } from '../db.js';
 import { issueTokens, requireAuth, revokeRefreshToken, rotateRefreshToken, revokeAllUserTokens } from '../auth.js';
-import { HttpError, ah, cleanText, getUser, isEmail, isStrongPassword, newId, normalizeEmail, normalizePhone, publicUser } from '../utils.js';
+import { HttpError, ah, cleanText, getUser, isEmail, isStrongPassword, newId, normalizeEmail, normalizePhone, publicUser, sha256 } from '../utils.js';
 import { hashPassword, verifyPassword } from '../services/password.js';
-import { createOtp, verifyOtp, createPasswordResetToken, consumePasswordResetToken } from '../services/verification.js';
+import { createEmailVerification, consumeEmailVerificationToken, createMobileOtp, verifyMobileOtp, createPasswordResetToken, consumePasswordResetToken } from '../services/verification.js';
 import { audit } from '../services/audit.js';
 import { config } from '../config.js';
+import { logAdminLogin, getMfa, createMfaChallenge, consumeMfaChallenge, peekMfaChallenge, beginMfaEnrollment, verifyMfaCode, generateRecoveryCodes, consumeRecoveryCode, markMfaEnabled, disableMfa } from '../services/adminSecurity.js';
 
 const r = Router();
-
 function meta(req){ return { ip: req.ip, userAgent: req.headers['user-agent'] }; }
+function mask(v) {
+  const s = String(v||'');
+  if (s.includes('@')) { const [a,b]=s.split('@'); return `${a.slice(0,2)}***@${b}`; }
+  return s.length > 4 ? `${'*'.repeat(Math.max(0,s.length-4))}${s.slice(-4)}` : '***';
+}
+function ensureRecentPassword(req, password) {
+  return verifyPassword(String(password||''), req.user.password_hash);
+}
 
 r.post('/register', ah(async (req, res) => {
   const name = cleanText(req.body?.name, 80);
@@ -26,42 +35,141 @@ r.post('/register', ah(async (req, res) => {
   if (exists) throw new HttpError(409, 'An account with this email already exists');
   const id = newId();
   db.prepare(`INSERT INTO users (id, name, email, phone, password_hash, role, status, kyc_status, password_changed_at, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, 'active', ?, datetime('now'), datetime('now'), datetime('now'))`).run(
-    id, name, email, phone, await hashPassword(password), requestedRole, requestedRole === 'owner' ? 'none' : 'none');
+    VALUES (?, ?, ?, ?, ?, ?, 'active', 'none', datetime('now'), datetime('now'), datetime('now'))`).run(id, name, email, phone, await hashPassword(password), requestedRole);
   const user = getUser(id);
-  // Sandbox verification delivery (no real email/SMS sent)
-  const emailVerification = createOtp(user.id, 'email', email);
-  const phoneVerification = phone ? createOtp(user.id, 'mobile', phone) : null;
+  // Sandbox-aware verification delivery (real provider in production when configured)
+  const emailVerification = await createEmailVerification(user.id, email).catch((e) => ({ delivery: { provider: config.emailProvider, sandbox: !!config.demoMode, delivered: false, message: e.message } }));
+  const phoneVerification = phone ? await createMobileOtp(user.id, phone).catch((e) => ({ delivery: { provider: config.smsProvider, sandbox: !!config.demoMode, delivered: false, message: e.message } })) : null;
   audit(req, { actor: user, action: 'auth.register', targetType: 'user', targetId: user.id, after: { role: user.role, email } });
-  res.status(201).json({ user: publicUser(user), ...issueTokens(user, meta(req)), verification: { email: emailVerification.delivery, mobile: phoneVerification?.delivery || null, sandbox: true } });
+  res.status(201).json({ user: publicUser(user), ...issueTokens(user, meta(req)), verification: { email: emailVerification.delivery, mobile: phoneVerification?.delivery || null, sandbox: !!config.demoMode } });
 }));
 
 r.post('/login', ah(async (req, res) => {
-  const email = normalizeEmail(req.body?.email);
+  const identifier = cleanText(req.body?.identifier || req.body?.email || req.body?.username, 120);
+  const email = normalizeEmail(identifier);
   const password = String(req.body?.password || '');
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-  // generic message to avoid account enumeration
-  const invalid = () => new HttpError(401, 'Incorrect email or password');
-  if (!user) throw invalid();
-  if (user.status === 'suspended') throw new HttpError(403, 'Your account has been suspended. Contact support.');
+  let user = null;
+  if (email && isEmail(email)) user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  if (!user && identifier) user = db.prepare('SELECT * FROM users WHERE username = ?').get(identifier);
+  const invalid = () => new HttpError(401, 'Incorrect credentials');
+  if (!user) {
+    throw invalid();
+  }
+  if (user.status === 'suspended') {
+    if (user.role === 'admin') logAdminLogin({ userId:user.id, email: user.email, success:false, stage:'password', reason:'suspended', req });
+    throw new HttpError(403, 'Your account has been suspended. Contact support.');
+  }
   if (user.locked_until && new Date(String(user.locked_until).replace(' ', 'T') + 'Z').getTime() > Date.now()) {
+    if (user.role === 'admin') logAdminLogin({ userId:user.id, email: user.email, success:false, stage:'password', reason:'locked', req });
     throw new HttpError(423, 'Account temporarily locked due to failed login attempts. Try again later or reset your password.');
   }
+  // Auto-clear expired lockout state.
+  if (user.locked_until) db.prepare("UPDATE users SET failed_login_count=0, locked_until=NULL, updated_at=datetime('now') WHERE id=?").run(user.id);
   const v = await verifyPassword(password, user.password_hash);
   if (!v.ok) {
     const failed = (user.failed_login_count || 0) + 1;
-    const lock = failed >= config.loginMaxAttempts;
+    const maxAttempts = user.role === 'admin' ? config.adminLoginMaxAttempts : config.loginMaxAttempts;
+    const lockMinutes = user.role === 'admin' ? config.adminLoginLockMinutes : config.loginLockMinutes;
+    const lock = failed >= maxAttempts;
     db.prepare(`UPDATE users SET failed_login_count = ?, locked_until = ${lock ? "datetime('now', ?)" : 'NULL'}, updated_at = datetime('now') WHERE id = ?`)
-      .run(failed, ...(lock ? [`+${config.loginLockMinutes} minutes`] : []), user.id);
+      .run(failed, ...(lock ? [`+${lockMinutes} minutes`] : []), user.id);
     audit(req, { actor: { id: user.id, role: user.role }, action: 'auth.login_failed', targetType: 'user', targetId: user.id, after: { failed, locked: lock } });
+    if (user.role === 'admin') logAdminLogin({ userId:user.id, email: user.email, success:false, stage:'password', reason: lock ? 'locked_after_failures' : 'bad_password', req });
     throw invalid();
   }
   const newHash = v.needsRehash ? await hashPassword(password) : null;
-  db.prepare(`UPDATE users SET failed_login_count = 0, locked_until = NULL, last_login_at = datetime('now'), updated_at = datetime('now')${newHash ? ', password_hash = ?' : ''} WHERE id = ?`)
+  db.prepare(`UPDATE users SET failed_login_count = 0, locked_until = NULL, updated_at = datetime('now')${newHash ? ', password_hash = ?' : ''} WHERE id = ?`)
     .run(...(newHash ? [newHash] : []), user.id);
   const fresh = getUser(user.id);
+
+  if (fresh.role === 'admin') {
+    // Mandatory MFA for admins: never issue full session here.
+    const mfa = getMfa(fresh.id);
+    const challengeToken = createMfaChallenge(fresh.id, { minutes: 10 });
+    logAdminLogin({ userId:fresh.id, email: fresh.email, success:true, stage:'password', reason: mfa?.enabled ? 'mfa_required' : 'mfa_enrollment_required', req });
+    audit(req, { actor: fresh, action: 'auth.admin_password_verified', targetType: 'user', targetId: fresh.id, after: { mfaEnabled: !!mfa?.enabled } });
+    return res.json({
+      mfaRequired: !!mfa?.enabled,
+      mfaEnrollmentRequired: !mfa?.enabled,
+      challengeToken,
+      admin: true,
+      methods: ['totp', 'recovery_code'],
+      message: mfa?.enabled ? 'Password verified. Enter your authenticator code to continue.' : 'Password verified. MFA enrollment is required before admin access.',
+    });
+  }
+
+  db.prepare("UPDATE users SET last_login_at = datetime('now'), updated_at=datetime('now') WHERE id=?").run(fresh.id);
   audit(req, { actor: fresh, action: 'auth.login', targetType: 'user', targetId: fresh.id });
+  res.json({ user: publicUser(getUser(fresh.id)), ...issueTokens(fresh, meta(req)) });
+}));
+
+r.post('/admin/mfa/verify', ah(async (req, res) => {
+  const challengeToken = String(req.body?.challengeToken || '');
+  const code = String(req.body?.code || '').trim();
+  const method = req.body?.method === 'recovery_code' ? 'recovery_code' : 'totp';
+  const challenge = peekMfaChallenge(challengeToken);
+  const admin = getUser(challenge.user_id);
+  if (!admin || admin.role !== 'admin') throw new HttpError(401, 'Admin account not found');
+  if (admin.status === 'suspended') throw new HttpError(403, 'Your account has been suspended. Contact support.');
+  const mfa = getMfa(admin.id);
+  if (!mfa?.enabled) throw new HttpError(400, 'MFA enrollment is required before admin access.');
+  // consume challenge first? no - consume only after success to avoid lockout by typo; but we should limit attempts via rate limiter.
+  let ok = false;
+  if (method === 'recovery_code') {
+    ok = consumeRecoveryCode(admin.id, code);
+    if (ok) audit(req, { actor: admin, action: 'auth.admin_mfa_recovery_used', targetType:'user', targetId: admin.id });
+  } else {
+    const r = verifyMfaCode(admin.id, code);
+    ok = !!r.ok;
+    if (r.replay) throw new HttpError(401, 'That authenticator code was already used. Wait for a new code.');
+  }
+  if (!ok) {
+    logAdminLogin({ userId: admin.id, email: admin.email, success:false, stage:'mfa', reason:'invalid_code', req });
+    audit(req, { actor: admin, action: 'auth.admin_mfa_failed', targetType:'user', targetId: admin.id, after:{method} });
+    throw new HttpError(401, 'Invalid authenticator code.');
+  }
+  consumeMfaChallenge(challengeToken);
+  db.prepare("UPDATE users SET last_login_at = datetime('now'), failed_login_count=0, locked_until=NULL, updated_at=datetime('now') WHERE id=?").run(admin.id);
+  const fresh = getUser(admin.id);
+  logAdminLogin({ userId: fresh.id, email: fresh.email, success:true, stage:'mfa', reason:'verified', req });
+  audit(req, { actor: fresh, action: 'auth.admin_login', targetType:'user', targetId: fresh.id, after:{mfa:true} });
   res.json({ user: publicUser(fresh), ...issueTokens(fresh, meta(req)) });
+}));
+
+// MFA enrollment (after password step, before full session). Requires password-verified challenge token.
+r.post('/admin/mfa/enroll/begin', ah(async (req, res) => {
+  const challengeToken = String(req.body?.challengeToken || '');
+  const challenge = peekMfaChallenge(challengeToken);
+  const admin = getUser(challenge.user_id);
+  if (!admin || admin.role !== 'admin') throw new HttpError(401, 'Admin account not found');
+  if (admin.status === 'suspended') throw new HttpError(403, 'Your account has been suspended. Contact support.');
+  const mfa = getMfa(admin.id);
+  if (mfa?.enabled) throw new HttpError(400, 'MFA is already enabled.');
+  const enrollment = await beginMfaEnrollment(admin.id, admin.email);
+  audit(req, { actor: admin, action: 'auth.admin_mfa_enroll_begin', targetType:'user', targetId: admin.id });
+  res.json({ ok: true, ...enrollment });
+}));
+
+r.post('/admin/mfa/enroll/confirm', ah(async (req, res) => {
+  const challengeToken = String(req.body?.challengeToken || '');
+  const code = String(req.body?.code || '').trim();
+  const challenge = peekMfaChallenge(challengeToken);
+  const admin = getUser(challenge.user_id);
+  if (!admin || admin.role !== 'admin') throw new HttpError(401, 'Admin account not found');
+  if (admin.status === 'suspended') throw new HttpError(403, 'Your account has been suspended. Contact support.');
+  const mfa = getMfa(admin.id);
+  if (!mfa || !mfa.secret_encrypted) throw new HttpError(400, 'Start MFA enrollment first.');
+  if (mfa.enabled) throw new HttpError(400, 'MFA is already enabled.');
+  const v = verifyMfaCode(admin.id, code);
+  if (!v.ok) throw new HttpError(400, 'Invalid authenticator code. Scan the QR code and try again.');
+  markMfaEnabled(admin.id);
+  const recoveryCodes = generateRecoveryCodes(admin.id, 8);
+  consumeMfaChallenge(challengeToken);
+  db.prepare("UPDATE users SET last_login_at = datetime('now'), failed_login_count=0, locked_until=NULL, updated_at=datetime('now') WHERE id=?").run(admin.id);
+  const fresh = getUser(admin.id);
+  logAdminLogin({ userId:fresh.id, email:fresh.email, success:true, stage:'mfa_enrolled', reason:'enrolled', req });
+  audit(req, { actor: fresh, action: 'auth.admin_mfa_enabled', targetType:'user', targetId: fresh.id });
+  res.json({ user: publicUser(fresh), ...issueTokens(fresh, meta(req)), recoveryCodes, message: 'MFA enabled. Save your recovery codes securely; they are shown only once.' });
 }));
 
 r.post('/refresh', ah(async (req, res) => {
@@ -76,6 +184,7 @@ r.post('/logout', (req, res) => {
 
 r.post('/logout-all', requireAuth, (req, res) => {
   revokeAllUserTokens(req.user.id);
+  db.prepare("UPDATE users SET token_version = token_version + 1, updated_at=datetime('now') WHERE id=?").run(req.user.id);
   audit(req, { action: 'auth.logout_all', targetType: 'user', targetId: req.user.id });
   res.json({ ok: true });
 });
@@ -85,41 +194,82 @@ r.get('/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user) })
 r.patch('/me', requireAuth, ah(async (req, res) => {
   const name = cleanText(req.body?.name, 80);
   const phone = normalizePhone(req.body?.phone);
-  db.prepare("UPDATE users SET name = COALESCE(?, name), phone = COALESCE(?, phone), updated_at = datetime('now') WHERE id = ?").run(name || null, phone, req.user.id);
+  if (req.body?.role || req.body?.status || req.body?.kyc_status) throw new HttpError(403, 'Not allowed');
+  if (phone && phone !== req.user.phone) {
+    // changing phone resets verification
+    db.prepare("UPDATE users SET name = COALESCE(?, name), phone = ?, phone_verified_at = NULL, updated_at = datetime('now') WHERE id = ?").run(name || null, phone, req.user.id);
+  } else {
+    db.prepare("UPDATE users SET name = COALESCE(?, name), updated_at = datetime('now') WHERE id = ?").run(name || null, req.user.id);
+  }
   res.json({ user: publicUser(getUser(req.user.id)) });
 }));
 
+// Email/mobile verification
 r.post('/verify/request', requireAuth, ah(async (req, res) => {
   const channel = req.body?.channel === 'mobile' ? 'mobile' : 'email';
   const destination = channel === 'email' ? normalizeEmail(req.body?.destination || req.user.email) : normalizePhone(req.body?.destination || req.user.phone);
   if (!destination) throw new HttpError(400, channel === 'email' ? 'Email is required' : 'Mobile number is required');
   if (channel === 'email' && destination !== normalizeEmail(req.user.email)) throw new HttpError(400, 'Email must match your account email');
   if (channel === 'mobile' && req.user.phone && destination !== normalizePhone(req.user.phone)) throw new HttpError(400, 'Mobile number must match your account phone');
-  const out = createOtp(req.user.id, channel, destination);
+  const out = channel === 'email' ? await createEmailVerification(req.user.id, destination) : await createMobileOtp(req.user.id, destination);
   audit(req, { action: 'auth.verification_requested', targetType: 'user', targetId: req.user.id, after: { channel } });
-  res.json({ ok: true, channel, destination_masked: mask(destination), expires_at: out.expiresAt, delivery: out.delivery });
+  res.json({ ok: true, channel, destination_masked: out.destination_masked || mask(destination), expires_at: out.expiresAt, delivery: out.delivery });
 }));
 
 r.post('/verify/confirm', requireAuth, ah(async (req, res) => {
   const channel = req.body?.channel === 'mobile' ? 'mobile' : 'email';
   const destination = channel === 'email' ? normalizeEmail(req.body?.destination || req.user.email) : normalizePhone(req.body?.destination || req.user.phone);
-  const code = String(req.body?.code || '').trim();
-  if (!destination || !code) throw new HttpError(400, 'Destination and code are required');
-  verifyOtp(req.user.id, channel, destination, code);
+  const code = String(req.body?.code || req.body?.token || '').trim();
+  if (!destination || !code) throw new HttpError(400, 'Destination and code/token are required');
+  if (channel === 'email') {
+    // Accept token (preferred) or legacy 6-digit fallback only in demo mode for old UI.
+    const row = db.prepare('SELECT * FROM email_verification_tokens WHERE token_hash = ?').get(sha256(code));
+    if (row) consumeEmailVerificationToken(code);
+    else if (config.demoMode && /^\d{6}$/.test(code)) {
+      // legacy demo flow not supported anymore
+      throw new HttpError(400, 'Use the verification link/token sent to your email.');
+    } else {
+      throw new HttpError(400, 'Invalid or expired verification token.');
+    }
+  } else {
+    verifyMobileOtp(req.user.id, destination, code);
+  }
   audit(req, { action: 'auth.verification_confirmed', targetType: 'user', targetId: req.user.id, after: { channel } });
   res.json({ ok: true, user: publicUser(getUser(req.user.id)) });
 }));
 
+// Public email verification confirm (from link) - no auth required but token is secret/single-use.
+r.post('/verify/email/confirm', ah(async (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  if (!token) throw new HttpError(400, 'Verification token is required');
+  const row = consumeEmailVerificationToken(token);
+  audit(req, { actor: { id: row.user_id }, action: 'auth.email_verified', targetType:'user', targetId: row.user_id });
+  res.json({ ok: true, message: 'Email verified successfully. You can sign in.' });
+}));
+
 r.post('/forgot-password', ah(async (req, res) => {
   const email = normalizeEmail(req.body?.email);
-  // Always respond generically
   const user = email && isEmail(email) ? db.prepare('SELECT * FROM users WHERE email = ?').get(email) : null;
-  let delivery = { provider: 'mock', sandbox: true, delivered: false, message: 'If the account exists, a reset token was generated (sandbox).' };
+  let delivery = { provider: config.emailProvider, sandbox: !!config.demoMode, delivered: false, message: 'If the account exists, a reset token was generated.' };
   if (user) {
     const out = createPasswordResetToken(user.id);
-    delivery = out.delivery;
+    // In production with real email configured, send reset link/token by email.
+    if (!config.demoMode && config.emailProvider !== 'mock') {
+      try {
+        const resetUrl = `${config.publicWebUrl.replace(/\/$/,'')}/reset-password?token=${encodeURIComponent(out.token)}`;
+        await (await import('../services/email.js')).sendEmail({ to: user.email, subject: 'Reset your RentPlus password', text: `Reset your password: ${resetUrl}\nThis link expires in ${config.passwordResetMinutes} minutes.`, html: `<p>Reset your RentPlus password:</p><p><a href="${resetUrl}">Reset password</a></p>` });
+        delivery = { provider: config.emailProvider, sandbox: false, delivered: true, message: 'Password reset email sent if account exists.' };
+      } catch (e) {
+        if (config.isProd) { /* don't leak */ }
+        delivery = { provider: config.emailProvider, sandbox: false, delivered: false, message: 'Password reset could not be delivered. Contact support.' };
+      }
+    } else {
+      delivery = out.delivery;
+    }
     audit(req, { actor: { id: user.id, role: user.role }, action: 'auth.password_reset_requested', targetType: 'user', targetId: user.id });
   }
+  // In sandbox mode always return a neutral response shape; demo token is included only when demo mode is on and no real delivery was made.
+  if (!config.demoMode) delete delivery.demo_reset_token;
   res.json({ ok: true, message: 'If an account exists for that email, password reset instructions were generated.', delivery });
 }));
 
@@ -129,7 +279,7 @@ r.post('/reset-password', ah(async (req, res) => {
   if (!token) throw new HttpError(400, 'Reset token is required');
   if (!isStrongPassword(password)) throw new HttpError(400, 'Password must be at least 8 characters and include a letter and a number');
   const userId = consumePasswordResetToken(token);
-  db.prepare("UPDATE users SET password_hash = ?, password_changed_at = datetime('now'), failed_login_count = 0, locked_until = NULL, updated_at = datetime('now') WHERE id = ?")
+  db.prepare("UPDATE users SET password_hash = ?, password_changed_at = datetime('now'), failed_login_count = 0, locked_until = NULL, token_version = token_version + 1, updated_at = datetime('now') WHERE id = ?")
     .run(await hashPassword(password), userId);
   revokeAllUserTokens(userId);
   audit(req, { actor: { id: userId }, action: 'auth.password_reset', targetType: 'user', targetId: userId });
@@ -142,16 +292,10 @@ r.post('/change-password', requireAuth, ah(async (req, res) => {
   if (!isStrongPassword(next)) throw new HttpError(400, 'New password must be at least 8 characters and include a letter and a number');
   const v = await verifyPassword(current, req.user.password_hash);
   if (!v.ok) throw new HttpError(400, 'Current password is incorrect');
-  db.prepare("UPDATE users SET password_hash = ?, password_changed_at = datetime('now'), updated_at = datetime('now') WHERE id = ?").run(await hashPassword(next), req.user.id);
+  db.prepare("UPDATE users SET password_hash = ?, password_changed_at = datetime('now'), token_version = token_version + 1, updated_at = datetime('now') WHERE id = ?").run(await hashPassword(next), req.user.id);
   revokeAllUserTokens(req.user.id);
   audit(req, { action: 'auth.password_changed', targetType: 'user', targetId: req.user.id });
   res.json({ ok: true, message: 'Password changed. Please sign in again.' });
 }));
-
-function mask(v) {
-  const s = String(v);
-  if (s.includes('@')) { const [a,b]=s.split('@'); return `${a.slice(0,2)}***@${b}`; }
-  return s.length > 4 ? `${'*'.repeat(Math.max(0,s.length-4))}${s.slice(-4)}` : '***';
-}
 
 export default r;

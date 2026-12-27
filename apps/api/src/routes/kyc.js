@@ -13,12 +13,12 @@ const r = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxUploadBytes, files: 5 } });
 const ALLOWED = new Map([['application/pdf','pdf'],['image/jpeg','jpg'],['image/png','png'],['image/webp','webp']]);
 
-function detectMime(buf, declared) {
+function detectMime(buf) {
   if (buf.length >= 4 && buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46) return 'application/pdf';
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
   if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
   if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
-  return ALLOWED.has(declared) ? declared : null;
+  return null;
 }
 function getOrCreateKyc(userId) {
   let row = db.prepare('SELECT * FROM owner_kyc WHERE user_id = ?').get(userId);
@@ -74,7 +74,7 @@ r.post('/me/kyc', requireAuth, requireRole('owner'), upload.array('documents', 5
 
   const files = req.files || [];
   for (const f of files) {
-    const mime = detectMime(f.buffer, f.mimetype);
+    const mime = detectMime(f.buffer);
     if (!mime) throw new HttpError(400, `Unsupported file type: ${f.originalname}`);
     const ext = ALLOWED.get(mime) || 'bin';
     const id = newId();

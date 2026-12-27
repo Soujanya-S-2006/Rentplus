@@ -66,11 +66,13 @@ The frontend calls `/api/...`; Vite forwards those requests to the backend on po
 
 ## Security & Verification Upgrade (implemented)
 - Secure auth: tenant/owner registration, login/logout, rotating refresh tokens, forgot/reset password, change password, email/mobile verification endpoints (sandbox/mock adapter; no real SMS/email sent). Passwords hashed with Argon2id for new passwords; legacy bcrypt hashes are verified and rehashed on login.
-- RBAC & hardening: server-side role checks, suspended-account blocking, login rate limiting/lockout, helmet security headers, API rate limits, input validation, no public admin registration, admin creation via `npm --prefix apps/api run create-admin`.
+- RBAC & hardening: server-side role checks, suspended-account blocking, login rate limiting/lockout, helmet security headers, API rate limits, input validation, no public admin registration, admin creation via 
+`npm --prefix apps/api run create-admin`.
 - Owner KYC (sandbox/manual review): owner submits legal/contact/address details + identity/address/ownership-or-authorization document types and private document uploads (PDF/JPG/PNG/WEBP). Admin reviews, approves/rejects/requests resubmission with reason. Status history + notifications + audit logs. No real Aadhaar/PAN numbers in demo; no fake government verification claim.
 - Property verification: only KYC-VERIFIED owners can submit properties. New/edited listings enter PENDING_VERIFICATION (or draft), admin reviews ownership/authorization docs and approves/rejects/suspends with reason. Public search/detail returns only APPROVED + active listings.
 - Admin controls: stats, KYC review, property verification review, user suspend/reactivate, session revocation, reports, duplicate check, audit log viewer.
-- DB migrations: additive SQLite migrations preserve existing data (`npm --prefix apps/api run migrate` runs automatically on API start).
+- DB migrations: additive SQLite migrations preserve existing data (
+`npm --prefix apps/api run migrate` runs automatically on API start).
 
 ## Run locally (Windows)
 1. `Copy-Item .env.example .env`
@@ -87,3 +89,7 @@ pm run dev:web (terminal 2)
 
 ## Important sandbox notice
 OTP/email/password-reset/KYC are sandbox/demo adapters. No real SMS/email is sent. No real government ID verification is performed. Do not enter real Aadhaar/PAN numbers.
+
+## Admin MFA
+- TOTP (RFC 6238) with encrypted secret at rest (`MFA_ENCRYPTION_KEY`), QR enrollment, single-use recovery codes (hashed), replay protection for TOTP counter.
+- Admin security dashboard: `/admin` Security tab (profile, password change, MFA enable/disable with reauth, sessions/logout-all, login history, security events).

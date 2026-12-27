@@ -54,13 +54,35 @@ export const config = {
   passwordResetMinutes: Number(env.PASSWORD_RESET_MINUTES || 30),
   otpExpiryMinutes: Number(env.OTP_EXPIRY_MINUTES || 10),
   otpMaxAttempts: Number(env.OTP_MAX_ATTEMPTS || 5),
-  // Sandbox/demo adapters only. Never claim real government verification.
-  otpProvider: env.OTP_PROVIDER || 'mock',
+  // Provider adapters. In production, configure real providers; demo mode is sandbox-only.
+  emailProvider: env.EMAIL_PROVIDER || (isProd ? 'smtp' : 'mock'), // mock | smtp
+  smsProvider: env.SMS_PROVIDER || (isProd ? 'twilio' : 'mock'),   // mock | twilio
+  otpProvider: env.OTP_PROVIDER || (isProd ? 'twilio' : 'mock'),   // legacy alias
   ekycProvider: env.EKYC_PROVIDER || 'mock',
   storageProvider: env.STORAGE_PROVIDER || 'local',
   demoMode: String(env.DEMO_MODE ?? (isProd ? 'false' : 'true')) === 'true',
   allowDemoSeed: String(env.ALLOW_DEMO_SEED ?? (isProd ? 'false' : 'true')) === 'true',
   maxUploadBytes: Number(env.MAX_UPLOAD_BYTES || 5 * 1024 * 1024),
+
+  // Email (SMTP)
+  smtpHost: env.SMTP_HOST || '',
+  smtpPort: Number(env.SMTP_PORT || 587),
+  smtpSecure: String(env.SMTP_SECURE || 'false') === 'true',
+  smtpUser: env.SMTP_USER || '',
+  smtpPass: env.SMTP_PASS || '',
+  emailFrom: env.EMAIL_FROM || 'RentPlus <no-reply@rentplus.local>',
+
+  // SMS (Twilio)
+  twilioAccountSid: env.TWILIO_ACCOUNT_SID || '',
+  twilioAuthToken: env.TWILIO_AUTH_TOKEN || '',
+  twilioFrom: env.TWILIO_FROM || '',
+
+  // Admin/MFA
+  mfaIssuer: env.MFA_ISSUER || 'RentPlus Admin',
+  mfaEncryptionKey: env.MFA_ENCRYPTION_KEY || env.JWT_REFRESH_SECRET || 'dev-mfa-key-change-me-please-32chars',
+  adminLoginMaxAttempts: Number(env.ADMIN_LOGIN_MAX_ATTEMPTS || 5),
+  adminLoginLockMinutes: Number(env.ADMIN_LOGIN_LOCK_MINUTES || 30),
+  demoAdminTotpSecret: env.DEMO_ADMIN_TOTP_SECRET || '',
 };
 
 for (const dir of [config.uploadDir, config.privateUploadDir, config.publicUploadDir, path.dirname(config.dbPath)]) {

@@ -55,6 +55,7 @@ export function createSchema() {
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       email TEXT NOT NULL UNIQUE,
+      username TEXT UNIQUE,
       phone TEXT,
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL CHECK (role IN ('tenant','owner','admin')),
@@ -66,6 +67,7 @@ export function createSchema() {
       failed_login_count INTEGER NOT NULL DEFAULT 0,
       locked_until TEXT,
       last_login_at TEXT,
+      token_version INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -301,6 +303,80 @@ export function createSchema() {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS admin_mfa (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      secret_encrypted TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      enrolled_at TEXT,
+      last_used_counter INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_recovery_codes (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      code_hash TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_login_history (
+      id TEXT PRIMARY KEY,
+      user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      email TEXT,
+      success INTEGER NOT NULL DEFAULT 0,
+      stage TEXT NOT NULL,
+      reason TEXT,
+      ip TEXT,
+      user_agent TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS email_verification_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      email TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS sms_otp_verifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      phone TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 5,
+      used_at TEXT,
+      resend_available_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS security_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      actor_role TEXT,
+      event_type TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'info',
+      details_json TEXT,
+      ip TEXT,
+      user_agent TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_mfa_challenges (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      challenge_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_users_role_status ON users(role, status);
     CREATE INDEX IF NOT EXISTS idx_properties_owner ON properties(owner_id);
     CREATE INDEX IF NOT EXISTS idx_properties_statuses ON properties(status, verification_status);
@@ -314,6 +390,11 @@ export function createSchema() {
     CREATE INDEX IF NOT EXISTS idx_prop_docs_prop ON property_documents(property_id);
     CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read_at);
     CREATE INDEX IF NOT EXISTS idx_audit_target ON admin_audit_logs(target_type, target_id);
+    CREATE INDEX IF NOT EXISTS idx_admin_login_user ON admin_login_history(user_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_email_verif_user ON email_verification_tokens(user_id, used_at);
+    CREATE INDEX IF NOT EXISTS idx_sms_otp_user ON sms_otp_verifications(user_id, used_at);
+    CREATE INDEX IF NOT EXISTS idx_security_events_user ON security_events(user_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_mfa_challenges_user ON admin_mfa_challenges(user_id, used_at);
   `);
 }
 
@@ -328,6 +409,9 @@ export function migrate() {
   ensureColumn('users', 'locked_until', 'locked_until TEXT');
   ensureColumn('users', 'last_login_at', 'last_login_at TEXT');
   ensureColumn('users', 'updated_at', "updated_at TEXT NOT NULL DEFAULT (datetime('now'))");
+  ensureColumn('users', 'token_version', 'token_version INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('users', 'username', 'username TEXT');
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username) WHERE username IS NOT NULL;`);
 
   ensureColumn('refresh_tokens', 'revoked_at', 'revoked_at TEXT');
   ensureColumn('refresh_tokens', 'replaced_by', 'replaced_by TEXT');
@@ -355,6 +439,8 @@ export function isEmpty() {
 
 export function resetDatabase() {
   db.exec(`
+    DROP TABLE IF EXISTS admin_mfa_challenges; DROP TABLE IF EXISTS security_events; DROP TABLE IF EXISTS sms_otp_verifications; DROP TABLE IF EXISTS email_verification_tokens;
+    DROP TABLE IF EXISTS admin_login_history; DROP TABLE IF EXISTS admin_recovery_codes; DROP TABLE IF EXISTS admin_mfa;
     DROP TABLE IF EXISTS admin_audit_logs; DROP TABLE IF EXISTS notifications; DROP TABLE IF EXISTS contact_verifications;
     DROP TABLE IF EXISTS password_reset_tokens; DROP TABLE IF EXISTS property_verification_history; DROP TABLE IF EXISTS property_documents;
     DROP TABLE IF EXISTS kyc_verification_history; DROP TABLE IF EXISTS kyc_documents; DROP TABLE IF EXISTS owner_kyc;
