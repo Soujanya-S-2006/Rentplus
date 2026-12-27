@@ -4,15 +4,17 @@ Base URL: `http://localhost:4000/api`
 Auth: `Authorization: Bearer <accessToken>` for protected endpoints. Refresh tokens are rotated via `/auth/refresh`.
 
 ## Auth
-- `POST /auth/register` `{name,email,phone?,password,role:"tenant"|"owner"}` -> creates tenant/owner only (admin role rejected). Returns tokens + sandbox verification delivery.
-- `POST /auth/login` `{email,password}` -> tokens + user. Lockout after repeated failures.
+- `POST /auth/register` `{name,email,phone,password,role:"tenant"|"owner"}` -> `phone` is **required** and validated. Creates tenant/owner only (admin role rejected). Sends a 6-digit email OTP (+ verification link/token) and a mobile OTP. Returns `needsVerification: true` and sandbox verification delivery; **no session/tokens** are issued until the email OTP is confirmed.
+- `POST /auth/login` `{email,password}` -> tokens + user; requires verified email (unverified accounts get `403` with `details.emailVerificationRequired`). Admin login returns a one-time MFA challenge instead of tokens until TOTP/recovery code is verified (`POST /auth/admin/mfa/verify`). Lockout after repeated failures.
 - `POST /auth/refresh` `{refreshToken}` -> rotated tokens.
 - `POST /auth/logout` `{refreshToken}` -> revokes refresh token.
 - `POST /auth/logout-all` (auth) -> revokes all user sessions.
 - `GET /auth/me` (auth) -> current user.
-- `PATCH /auth/me` (auth) `{name?,phone?}`.
-- `POST /auth/verify/request` (auth) `{channel:"email"|"mobile", destination?}` -> sandbox OTP.
-- `POST /auth/verify/confirm` (auth) `{channel,destination?,code}`.
+- `PATCH /auth/me` (auth) `{name?,phone}` -> mobile number cannot be cleared; changing it resets mobile verification.
+- `POST /auth/verify/request` (auth) `{channel:"email"|"mobile", destination?}` -> email OTP (+ link) or mobile OTP.
+- `POST /auth/verify/confirm` (auth) `{channel,destination?,code}` -> 6-digit OTP or email verification token.
+- `POST /auth/verify/email/confirm` (public) `{email,code}` or `{token}` -> confirms 6-digit email OTP or single-use link/token; signs in non-admin users on success.
+- `POST /auth/verify/email/resend` (public) `{email}` -> resends email OTP for unverified accounts (generic response).
 - `POST /auth/forgot-password` `{email}` -> generic response; sandbox reset token in demo mode.
 - `POST /auth/reset-password` `{token,password}`.
 - `POST /auth/change-password` (auth) `{currentPassword,newPassword}`.

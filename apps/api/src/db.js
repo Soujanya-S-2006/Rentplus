@@ -356,6 +356,19 @@ export function createSchema() {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS email_otp_verifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      email TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 5,
+      used_at TEXT,
+      resend_available_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS security_events (
       id TEXT PRIMARY KEY,
       user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
@@ -392,6 +405,7 @@ export function createSchema() {
     CREATE INDEX IF NOT EXISTS idx_audit_target ON admin_audit_logs(target_type, target_id);
     CREATE INDEX IF NOT EXISTS idx_admin_login_user ON admin_login_history(user_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_email_verif_user ON email_verification_tokens(user_id, used_at);
+    CREATE INDEX IF NOT EXISTS idx_email_otp_user ON email_otp_verifications(user_id, used_at);
     CREATE INDEX IF NOT EXISTS idx_sms_otp_user ON sms_otp_verifications(user_id, used_at);
     CREATE INDEX IF NOT EXISTS idx_security_events_user ON security_events(user_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_mfa_challenges_user ON admin_mfa_challenges(user_id, used_at);
@@ -439,7 +453,7 @@ export function isEmpty() {
 
 export function resetDatabase() {
   db.exec(`
-    DROP TABLE IF EXISTS admin_mfa_challenges; DROP TABLE IF EXISTS security_events; DROP TABLE IF EXISTS sms_otp_verifications; DROP TABLE IF EXISTS email_verification_tokens;
+    DROP TABLE IF EXISTS admin_mfa_challenges; DROP TABLE IF EXISTS security_events; DROP TABLE IF EXISTS sms_otp_verifications; DROP TABLE IF EXISTS email_otp_verifications; DROP TABLE IF EXISTS email_verification_tokens;
     DROP TABLE IF EXISTS admin_login_history; DROP TABLE IF EXISTS admin_recovery_codes; DROP TABLE IF EXISTS admin_mfa;
     DROP TABLE IF EXISTS admin_audit_logs; DROP TABLE IF EXISTS notifications; DROP TABLE IF EXISTS contact_verifications;
     DROP TABLE IF EXISTS password_reset_tokens; DROP TABLE IF EXISTS property_verification_history; DROP TABLE IF EXISTS property_documents;

@@ -7,7 +7,7 @@ import { ErrorBox } from '../components/ui.jsx';
 const DEMO = [
   { label: 'Tenant', email: 'ananya@tenant.local', password: 'Tenant@123' },
   { label: 'Owner', email: 'rajesh@owner.local', password: 'Owner@123' },
-  { label: 'Admin (MFA)', email: 'admin@rentplus.local', password: 'Admin@123', admin: true },
+  { label: 'Admin (MFA)', email: 'admin@rentplus.local', password: 'ubdtcse135', admin: true },
 ];
 
 function landingFor(user, from) {
@@ -28,10 +28,13 @@ export function Login() {
   const [code, setCode] = useState('');
   const [enroll, setEnroll] = useState(null);
   const [recoveryCodes, setRecoveryCodes] = useState(null);
+  const [pendingEmail, setPendingEmail] = useState(null); // email OTP required before login
+  const [otpCode, setOtpCode] = useState('');
+  const [otpMsg, setOtpMsg] = useState(null);
 
   const submitPassword = async (e, creds) => {
     e?.preventDefault();
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setOtpMsg(null);
     try {
       const data = await api('/auth/login', { method: 'POST', body: creds || { email, password } });
       if (data?.mfaRequired || data?.mfaEnrollmentRequired) {
@@ -45,6 +48,30 @@ export function Login() {
       }
       saveSession(data);
       nav(landingFor(data.user, loc.state?.from), { replace: true });
+    } catch (err) {
+      if (err?.details?.emailVerificationRequired) setPendingEmail((creds || { email }).email || email);
+      setError(err);
+    } finally { setBusy(false); }
+  };
+
+  const resendEmailOtp = async () => {
+    setBusy(true); setError(null); setOtpMsg(null);
+    try {
+      const d = await api('/auth/verify/email/resend', { method: 'POST', body: { email: pendingEmail } });
+      setOtpMsg(d.delivery?.demo_code ? `Sandbox OTP: ${d.delivery.demo_code}` : 'A fresh OTP has been sent to your email if the account is unverified.');
+    } catch (err) { setError(err); } finally { setBusy(false); }
+  };
+
+  const confirmEmailOtp = async (e) => {
+    e.preventDefault(); setBusy(true); setError(null); setOtpMsg(null);
+    try {
+      const d = await api('/auth/verify/email/confirm', { method: 'POST', body: { email: pendingEmail, code: otpCode } });
+      if (d.accessToken) {
+        saveSession(d);
+        nav(landingFor(d.user, loc.state?.from), { replace: true });
+        return;
+      }
+      setPendingEmail(null); setOtpCode(''); setOtpMsg('Email verified. You can now sign in.');
     } catch (err) { setError(err); } finally { setBusy(false); }
   };
 
@@ -71,6 +98,21 @@ export function Login() {
       <p className="muted small">MFA is enabled. Save these single-use recovery codes now. They will not be shown again.</p>
       <div className="alert alert-warn"><pre style={{whiteSpace:'pre-wrap'}}>{recoveryCodes.join('\n')}</pre></div>
       <button className="btn btn-primary" onClick={() => nav('/admin', { replace: true })}>Continue to admin dashboard</button>
+    </div></div>;
+  }
+
+  if (pendingEmail) {
+    return <div className="container page auth-page"><div className="card auth-card">
+      <h1>Verify your email</h1>
+      <p className="muted small">A 6-digit verification OTP was sent to <b>{pendingEmail}</b>. Enter it below to verify your email and sign in.</p>
+      <ErrorBox error={error} />
+      {otpMsg && <div className="alert alert-warn small">{otpMsg}</div>}
+      <form onSubmit={confirmEmailOtp} className="form">
+        <label>Email OTP<input value={otpCode} onChange={e=>setOtpCode(e.target.value)} inputMode="numeric" placeholder="6-digit code" required autoFocus /></label>
+        <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Verifying?' : 'Verify OTP & sign in'}</button>
+      </form>
+      <button type="button" className="btn btn-outline btn-sm mt-sm" disabled={busy} onClick={resendEmailOtp}>Resend email OTP</button>
+      <button className="btn btn-ghost btn-sm mt-sm" onClick={()=>{ setPendingEmail(null); setOtpCode(''); setError(null); }}>Back to sign in</button>
     </div></div>;
   }
 
@@ -143,14 +185,37 @@ export function Register({ fixedRole = 'tenant' }) {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
+  const [otp, setOtp] = useState('');
+  const [otpMsg, setOtpMsg] = useState(null);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   const submit = async (e) => {
     e.preventDefault(); setBusy(true); setError(null);
     try {
       const data = await api('/auth/register', { method: 'POST', body: { ...form, role } });
-      saveSession(data);
       setResult(data);
+    } catch (err) { setError(err); } finally { setBusy(false); }
+  };
+
+  const resendOtp = async () => {
+    setBusy(true); setError(null); setOtpMsg(null);
+    try {
+      const d = await api('/auth/verify/email/resend', { method: 'POST', body: { email: form.email } });
+      setOtpMsg(d.delivery?.demo_code ? `Sandbox email OTP: ${d.delivery.demo_code}` : 'A fresh OTP has been sent to your email.');
+    } catch (err) { setError(err); } finally { setBusy(false); }
+  };
+
+  const confirmOtp = async (e) => {
+    e.preventDefault(); setBusy(true); setError(null); setOtpMsg(null);
+    try {
+      const d = await api('/auth/verify/email/confirm', { method: 'POST', body: { email: form.email, code: otp } });
+      if (d.accessToken) {
+        saveSession(d);
+        nav(landingFor(d.user), { replace: true });
+        return;
+      }
+      setOtpMsg('Email verified. You can now sign in.');
+      nav('/login', { replace: true });
     } catch (err) { setError(err); } finally { setBusy(false); }
   };
 
@@ -158,12 +223,22 @@ export function Register({ fixedRole = 'tenant' }) {
     return (
       <div className="container page auth-page">
         <div className="card auth-card">
-          <h1>Account created</h1>
-          <p>Your {role} account is ready. Verify your contact details to improve account security.</p>
-          <div className="alert alert-warn small">Sandbox mode: no real SMS/email is sent. {result.verification?.email?.demo_token ? <>Demo email token: <code style={{wordBreak:'break-all'}}>{result.verification.email.demo_token}</code></> : null} {result.verification?.mobile?.demo_code ? <> Demo mobile code: <b>{result.verification.mobile.demo_code}</b></> : null}</div>
-          <div className="row gap-sm wrap">
-            <Link className="btn btn-primary" to="/verify">Verify now</Link>
-            <button className="btn btn-outline" onClick={() => nav(role === 'owner' ? '/owner' : '/', { replace: true })}>Continue</button>
+          <h1>Verify your email to continue</h1>
+          <p>Your {role} account is created. A 6-digit OTP has been sent to <b>{form.email}</b>. Verify it now before signing in.</p>
+          <ErrorBox error={error} />
+          {otpMsg && <div className="alert alert-success small">{otpMsg}</div>}
+          <div className="alert alert-warn small">Sandbox mode: no real SMS/email is sent.
+            {result.verification?.email?.demo_code ? <> Demo email OTP: <b>{result.verification.email.demo_code}</b></> : null}
+            {result.verification?.email?.demo_token ? <> Demo email link token: <code style={{wordBreak:'break-all'}}>{result.verification.email.demo_token}</code></> : null}
+            {result.verification?.mobile?.demo_code ? <> Demo mobile OTP: <b>{result.verification.mobile.demo_code}</b></> : null}
+          </div>
+          <form onSubmit={confirmOtp} className="form">
+            <label>6-digit email OTP<input value={otp} onChange={e=>setOtp(e.target.value)} inputMode="numeric" placeholder="123456" required autoFocus /></label>
+            <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Verifying?' : 'Verify OTP & sign in'}</button>
+          </form>
+          <div className="row gap-sm wrap mt-sm">
+            <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={resendOtp}>Resend email OTP</button>
+            <Link className="btn btn-ghost btn-sm" to="/login">Sign in later</Link>
           </div>
         </div>
       </div>
@@ -183,9 +258,9 @@ export function Register({ fixedRole = 'tenant' }) {
           </div>
           <label>Full name<input value={form.name} onChange={set('name')} required autoComplete="name" /></label>
           <label>Email<input type="email" value={form.email} onChange={set('email')} required autoComplete="email" /></label>
-          <label><span>Mobile number <span className="muted">(optional)</span></span><input value={form.phone} onChange={set('phone')} autoComplete="tel" placeholder="+91" /></label>
+          <label>Mobile number <span className="muted">(required)</span><input value={form.phone} onChange={set('phone')} required autoComplete="tel" placeholder="+91 90000 00000" /><span className="hint">Used for verification and account security.</span></label>
           <label>Password<input type="password" value={form.password} onChange={set('password')} required minLength={8} autoComplete="new-password" /><span className="hint">At least 8 characters, include a letter and a number.</span></label>
-          <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Creating account?' : 'Create account'}</button>
+          <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Creating account?' : 'Create account & send email OTP'}</button>
         </form>
         <p className="small center">Already have an account? <Link to="/login">Sign in</Link></p>
       </div>
@@ -217,6 +292,7 @@ export function ResetPassword() {
 }
 
 export function VerifyContact() {
+  const nav = useNavigate();
   const params = new URLSearchParams(window.location.search);
   const [channel, setChannel] = useState(params.get('channel') || 'email');
   const [destination, setDestination] = useState(params.get('email') || '');
@@ -227,19 +303,30 @@ export function VerifyContact() {
 
   useEffect(() => { if (params.get('token') && params.get('channel') === 'email') { /* allow manual confirm */ } }, []);
 
-  const request = async () => { setError(null); setMsg(null); try { const d = await api('/auth/verify/request',{method:'POST', body:{channel, destination: destination||undefined}}); setDelivery(d.delivery); setMsg(`Verification requested for ${d.destination_masked || destination}.`);} catch(err){setError(err);} };
-  const confirm = async (e) => { e.preventDefault(); setError(null); try { 
-      if (channel === 'email') await api('/auth/verify/email/confirm', { method:'POST', body:{ token: code } });
-      else await api('/auth/verify/confirm',{method:'POST', body:{channel, destination: destination||undefined, code}});
-      setMsg('Verification confirmed.');
-    } catch(err){ setError(err);} };
-  return <div className="container page auth-page"><div className="card auth-card"><h1>Verify contact</h1><p className="muted small">Email uses a verification token/link. Mobile uses a 6-digit OTP. In sandbox mode codes/tokens are shown by the API (no real SMS/email sent).</p><ErrorBox error={error} />{msg && <div className="alert alert-success">{msg}</div>}
+  const request = async () => { setError(null); setMsg(null); try {
+      const d = channel === 'email'
+        ? await api('/auth/verify/email/resend', { method:'POST', body:{ email: destination } })
+        : await api('/auth/verify/request', { method:'POST', body:{ channel, destination: destination||undefined } });
+      setDelivery(d.delivery);
+      setMsg(channel === 'email' ? `Email OTP requested for ${destination}.` : `Verification requested for ${d.destination_masked || destination}.`);
+    } catch(err){ setError(err); } };
+  const confirm = async (e) => { e.preventDefault(); setError(null); try {
+      let d;
+      if (channel === 'email') {
+        d = await api('/auth/verify/email/confirm', { method:'POST', body:{ email: destination, code } });
+      } else {
+        d = await api('/auth/verify/confirm',{method:'POST', body:{channel, destination: destination||undefined, code}});
+      }
+      if (d.accessToken) { saveSession(d); nav(landingFor(d.user), { replace: true }); return; }
+      setMsg('Verification confirmed. You can now sign in.');
+    } catch(err){ setError(err); } };
+  return <div className="container page auth-page"><div className="card auth-card"><h1>Verify contact</h1><p className="muted small">Email uses a 6-digit OTP sent to your inbox (or a verification link/token). Mobile uses a 6-digit OTP. In sandbox mode codes/tokens are shown by the API (no real SMS/email sent).</p><ErrorBox error={error} />{msg && <div className="alert alert-success">{msg}</div>}
     <div className="form">
       <label>Channel<select value={channel} onChange={e=>setChannel(e.target.value)}><option value="email">Email</option><option value="mobile">Mobile</option></select></label>
-      <label>Destination (optional, defaults to account value)<input value={destination} onChange={e=>setDestination(e.target.value)} placeholder={channel==='email'?'you@example.com':'+91...'} /></label>
-      <button className="btn btn-outline" type="button" onClick={request}>Send verification</button>
+      <label>Destination<input value={destination} onChange={e=>setDestination(e.target.value)} required placeholder={channel==='email'?'you@example.com':'+91...'} /></label>
+      <button className="btn btn-outline" type="button" disabled={!destination} onClick={request}>Send verification</button>
       {delivery?.demo_token && <div className="alert alert-warn small">Demo email token: <code style={{wordBreak:'break-all'}}>{delivery.demo_token}</code></div>}
-      {delivery?.demo_code && <div className="alert alert-warn small">Demo code: <b>{delivery.demo_code}</b></div>}
-      <form onSubmit={confirm} className="form"><label>{channel==='email' ? 'Email verification token' : 'Mobile OTP code'}<input value={code} onChange={e=>setCode(e.target.value)} required /></label><button className="btn btn-primary">Confirm</button></form>
+      {delivery?.demo_code && <div className="alert alert-warn small">Demo OTP: <b>{delivery.demo_code}</b></div>}
+      <form onSubmit={confirm} className="form"><label>{channel==='email' ? 'Email OTP code (or verification token)' : 'Mobile OTP code'}<input value={code} onChange={e=>setCode(e.target.value)} required /></label><button className="btn btn-primary">Confirm</button></form>
     </div></div></div>;
 }

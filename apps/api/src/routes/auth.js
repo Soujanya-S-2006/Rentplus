@@ -2,9 +2,9 @@
 import { Router } from 'express';
 import { db } from '../db.js';
 import { issueTokens, requireAuth, revokeRefreshToken, rotateRefreshToken, revokeAllUserTokens } from '../auth.js';
-import { HttpError, ah, cleanText, getUser, isEmail, isStrongPassword, newId, normalizeEmail, normalizePhone, publicUser, sha256 } from '../utils.js';
+import { HttpError, ah, cleanText, getUser, isEmail, isPhone, isStrongPassword, newId, normalizeEmail, normalizePhone, publicUser, sha256 } from '../utils.js';
 import { hashPassword, verifyPassword } from '../services/password.js';
-import { createEmailVerification, consumeEmailVerificationToken, createMobileOtp, verifyMobileOtp, createPasswordResetToken, consumePasswordResetToken } from '../services/verification.js';
+import { createEmailVerification, consumeEmailVerificationToken, verifyEmailOtp, createMobileOtp, verifyMobileOtp, createPasswordResetToken, consumePasswordResetToken } from '../services/verification.js';
 import { audit } from '../services/audit.js';
 import { config } from '../config.js';
 import { logAdminLogin, getMfa, createMfaChallenge, consumeMfaChallenge, peekMfaChallenge, beginMfaEnrollment, verifyMfaCode, generateRecoveryCodes, consumeRecoveryCode, markMfaEnabled, disableMfa } from '../services/adminSecurity.js';
@@ -30,6 +30,7 @@ r.post('/register', ah(async (req, res) => {
   if (req.body?.role && !['owner','tenant'].includes(req.body.role)) throw new HttpError(400, 'Invalid role');
   if (!name || !email || !password) throw new HttpError(400, 'Name, email and password are required');
   if (!isEmail(email)) throw new HttpError(400, 'Please enter a valid email');
+  if (!phone || !isPhone(phone)) throw new HttpError(400, 'A valid mobile number is required');
   if (!isStrongPassword(password)) throw new HttpError(400, 'Password must be at least 8 characters and include a letter and a number');
   const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
   if (exists) throw new HttpError(409, 'An account with this email already exists');
@@ -37,11 +38,17 @@ r.post('/register', ah(async (req, res) => {
   db.prepare(`INSERT INTO users (id, name, email, phone, password_hash, role, status, kyc_status, password_changed_at, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, 'active', 'none', datetime('now'), datetime('now'), datetime('now'))`).run(id, name, email, phone, await hashPassword(password), requestedRole);
   const user = getUser(id);
-  // Sandbox-aware verification delivery (real provider in production when configured)
+  // Email OTP (plus verification link) and mobile OTP are sent at registration.
+  // No session is issued until the email OTP is confirmed.
   const emailVerification = await createEmailVerification(user.id, email).catch((e) => ({ delivery: { provider: config.emailProvider, sandbox: !!config.demoMode, delivered: false, message: e.message } }));
-  const phoneVerification = phone ? await createMobileOtp(user.id, phone).catch((e) => ({ delivery: { provider: config.smsProvider, sandbox: !!config.demoMode, delivered: false, message: e.message } })) : null;
+  const phoneVerification = await createMobileOtp(user.id, phone).catch((e) => ({ delivery: { provider: config.smsProvider, sandbox: !!config.demoMode, delivered: false, message: e.message } }));
   audit(req, { actor: user, action: 'auth.register', targetType: 'user', targetId: user.id, after: { role: user.role, email } });
-  res.status(201).json({ user: publicUser(user), ...issueTokens(user, meta(req)), verification: { email: emailVerification.delivery, mobile: phoneVerification?.delivery || null, sandbox: !!config.demoMode } });
+  res.status(201).json({
+    user: publicUser(user),
+    needsVerification: true,
+    message: 'Account created. Enter the 6-digit OTP sent to your email to verify your account before signing in.',
+    verification: { email: emailVerification.delivery, mobile: phoneVerification.delivery, sandbox: !!config.demoMode },
+  });
 }));
 
 r.post('/login', ah(async (req, res) => {
@@ -98,6 +105,10 @@ r.post('/login', ah(async (req, res) => {
     });
   }
 
+  if (!fresh.email_verified_at) {
+    audit(req, { actor: fresh, action: 'auth.login_email_unverified', targetType: 'user', targetId: fresh.id });
+    throw new HttpError(403, 'Verify your email using the OTP sent to your email before signing in.', { emailVerificationRequired: true, email_masked: mask(fresh.email) });
+  }
   db.prepare("UPDATE users SET last_login_at = datetime('now'), updated_at=datetime('now') WHERE id=?").run(fresh.id);
   audit(req, { actor: fresh, action: 'auth.login', targetType: 'user', targetId: fresh.id });
   res.json({ user: publicUser(getUser(fresh.id)), ...issueTokens(fresh, meta(req)) });
@@ -195,6 +206,7 @@ r.patch('/me', requireAuth, ah(async (req, res) => {
   const name = cleanText(req.body?.name, 80);
   const phone = normalizePhone(req.body?.phone);
   if (req.body?.role || req.body?.status || req.body?.kyc_status) throw new HttpError(403, 'Not allowed');
+  if (req.body?.phone !== undefined && !isPhone(phone)) throw new HttpError(400, 'A valid mobile number is required');
   if (phone && phone !== req.user.phone) {
     // changing phone resets verification
     db.prepare("UPDATE users SET name = COALESCE(?, name), phone = ?, phone_verified_at = NULL, updated_at = datetime('now') WHERE id = ?").run(name || null, phone, req.user.id);
@@ -222,14 +234,11 @@ r.post('/verify/confirm', requireAuth, ah(async (req, res) => {
   const code = String(req.body?.code || req.body?.token || '').trim();
   if (!destination || !code) throw new HttpError(400, 'Destination and code/token are required');
   if (channel === 'email') {
-    // Accept token (preferred) or legacy 6-digit fallback only in demo mode for old UI.
-    const row = db.prepare('SELECT * FROM email_verification_tokens WHERE token_hash = ?').get(sha256(code));
-    if (row) consumeEmailVerificationToken(code);
-    else if (config.demoMode && /^\d{6}$/.test(code)) {
-      // legacy demo flow not supported anymore
-      throw new HttpError(400, 'Use the verification link/token sent to your email.');
-    } else {
-      throw new HttpError(400, 'Invalid or expired verification token.');
+    if (/^\d{6}$/.test(code)) verifyEmailOtp(req.user.id, destination, code);
+    else {
+      const row = db.prepare('SELECT * FROM email_verification_tokens WHERE token_hash = ?').get(sha256(code));
+      if (!row || row.user_id !== req.user.id) throw new HttpError(400, 'Invalid or expired verification token.');
+      consumeEmailVerificationToken(code);
     }
   } else {
     verifyMobileOtp(req.user.id, destination, code);
@@ -238,13 +247,46 @@ r.post('/verify/confirm', requireAuth, ah(async (req, res) => {
   res.json({ ok: true, user: publicUser(getUser(req.user.id)) });
 }));
 
-// Public email verification confirm (from link) - no auth required but token is secret/single-use.
+// Public email OTP confirmation (6-digit code sent to email, or single-use verification link/token).
+// Non-admin users are signed in immediately after verifying their email.
 r.post('/verify/email/confirm', ah(async (req, res) => {
-  const token = String(req.body?.token || '').trim();
-  if (!token) throw new HttpError(400, 'Verification token is required');
-  const row = consumeEmailVerificationToken(token);
-  audit(req, { actor: { id: row.user_id }, action: 'auth.email_verified', targetType:'user', targetId: row.user_id });
+  const code = String(req.body?.code || req.body?.token || '').trim();
+  if (!code) throw new HttpError(400, 'Verification OTP or token is required');
+  let userId;
+  if (/^\d{6}$/.test(code)) {
+    const email = normalizeEmail(req.body?.email);
+    if (!isEmail(email)) throw new HttpError(400, 'Account email is required to confirm an OTP');
+    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+    if (!user || user.role === 'admin') throw new HttpError(400, 'Invalid or expired verification code.');
+    verifyEmailOtp(user.id, email, code);
+    userId = user.id;
+  } else {
+    const row = consumeEmailVerificationToken(code);
+    userId = row.user_id;
+  }
+  const user = getUser(userId);
+  if (user?.status === 'suspended') throw new HttpError(403, 'Your account has been suspended. Contact support.');
+  audit(req, { actor: { id: userId }, action: 'auth.email_verified', targetType:'user', targetId: userId });
+  if (user && user.role !== 'admin' && user.email_verified_at) {
+    db.prepare("UPDATE users SET last_login_at = datetime('now'), updated_at=datetime('now') WHERE id=?").run(user.id);
+    const fresh = getUser(user.id);
+    audit(req, { actor: fresh, action: 'auth.login', targetType:'user', targetId: fresh.id, after: { via: 'email_otp' } });
+    return res.json({ ok: true, message: 'Email verified successfully. You are now signed in.', user: publicUser(fresh), ...issueTokens(fresh, meta(req)) });
+  }
   res.json({ ok: true, message: 'Email verified successfully. You can sign in.' });
+}));
+
+// Public resend of email OTP for unverified accounts (generic response to avoid account enumeration).
+r.post('/verify/email/resend', ah(async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  const user = email && isEmail(email) ? db.prepare('SELECT * FROM users WHERE email = ?').get(email) : null;
+  let delivery = { provider: config.emailProvider, sandbox: !!config.demoMode, delivered: false, message: 'If an unverified account exists, a new OTP has been sent to its email.' };
+  if (user && user.role !== 'admin' && user.status !== 'suspended' && !user.email_verified_at) {
+    const out = await createEmailVerification(user.id, user.email);
+    delivery = out.delivery;
+    audit(req, { actor: { id: user.id }, action: 'auth.email_otp_resent', targetType: 'user', targetId: user.id });
+  }
+  res.json({ ok: true, message: 'If an unverified account exists, a new OTP has been sent to its email.', delivery });
 }));
 
 r.post('/forgot-password', ah(async (req, res) => {

@@ -24,7 +24,7 @@ A full-stack, SQLite-powered implementation of the RentPlus PRD extended with **
 | Owner (Verified) | `rajesh@owner.local` | `Owner@123` |
 | Owner (Verified) | `priya@owner.local` | `Owner@123` |
 | Owner (Pending eKYC) | `suresh@owner.local` | `Owner@123` |
-| Admin | `admin@rentplus.local` | `Admin@123` |
+| Admin | `admin@rentplus.local` | `ubdtcse135` |
 
 ## Quick Start (Windows PowerShell, macOS or Linux)
 Requires **Node.js 22.5 or newer** (Node 24 recommended) (and Python 3.10+ only for the optional AI service).
@@ -93,3 +93,10 @@ OTP/email/password-reset/KYC are sandbox/demo adapters. No real SMS/email is sen
 ## Admin MFA
 - TOTP (RFC 6238) with encrypted secret at rest (`MFA_ENCRYPTION_KEY`), QR enrollment, single-use recovery codes (hashed), replay protection for TOTP counter.
 - Admin security dashboard: `/admin` Security tab (profile, password change, MFA enable/disable with reauth, sessions/logout-all, login history, security events).
+
+## Registration & email OTP (mandatory before login)
+- Mobile number is **required** on registration and profile updates (removed "(optional)" from UI); server rejects missing/invalid phone.
+- On registration, a 6-digit **email verification OTP** (plus a verification link/token) is sent to the email, and a mobile OTP is sent to the mobile number. Registration does **not** issue a session.
+- Confirm the 6-digit email OTP via `POST /api/auth/verify/email/confirm` `{email, code}` (or the verification token/link). Unverified accounts get `403` on `/api/auth/login`; successful email OTP verification signs the user in.
+- Resend OTP: `POST /api/auth/verify/email/resend` `{email}` (rate-limited, generic response). In sandbox/mock mode the code is displayed in the UI/API response; in production with SMTP configured (`DEMO_MODE=false`), the OTP is delivered only to the email inbox and never returned by the API.
+- Sandbox demo admin login password: `ubdtcse135` (admin MFA still required).

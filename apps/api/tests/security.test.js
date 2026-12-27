@@ -63,9 +63,9 @@ test('security and verification flows (25 required cases)', async (t) => {
   const tenantId = newId();
   const owner2Id = newId();
   db.prepare(`INSERT INTO users (id,name,email,phone,password_hash,role,status,kyc_status,email_verified_at,password_changed_at,created_at,updated_at) VALUES (?,?,?,?,?, 'admin','active','verified',datetime('now'),datetime('now'),datetime('now'),datetime('now'))`).run(adminId,'Admin','admin@test.local','+9100000000', await hashPassword('Admin@12345'));
-  db.prepare(`INSERT INTO users (id,name,email,phone,password_hash,role,status,kyc_status,created_at,updated_at) VALUES (?,?,?,?,?, 'owner','active','none',datetime('now'),datetime('now'))`).run(ownerId,'Owner One','owner1@test.local','+9100000001', await hashPassword('Pass12345'));
-  db.prepare(`INSERT INTO users (id,name,email,phone,password_hash,role,status,kyc_status,created_at,updated_at) VALUES (?,?,?,?,?, 'tenant','active','none',datetime('now'),datetime('now'))`).run(tenantId,'Tenant One','tenant@test.local','+9100000002', await hashPassword('Pass12345'));
-  db.prepare(`INSERT INTO users (id,name,email,phone,password_hash,role,status,kyc_status,created_at,updated_at) VALUES (?,?,?,?,?, 'owner','active','none',datetime('now'),datetime('now'))`).run(owner2Id,'Owner Two','owner2@test.local','+9100000003', await hashPassword('Pass12345'));
+  db.prepare(`INSERT INTO users (id,name,email,phone,password_hash,role,status,kyc_status,email_verified_at,phone_verified_at,created_at,updated_at) VALUES (?,?,?,?,?, 'owner','active','none',datetime('now'),datetime('now'),datetime('now'),datetime('now'))`).run(ownerId,'Owner One','owner1@test.local','+9100000001', await hashPassword('Pass12345'));
+  db.prepare(`INSERT INTO users (id,name,email,phone,password_hash,role,status,kyc_status,email_verified_at,phone_verified_at,created_at,updated_at) VALUES (?,?,?,?,?, 'tenant','active','none',datetime('now'),datetime('now'),datetime('now'),datetime('now'))`).run(tenantId,'Tenant One','tenant@test.local','+9100000002', await hashPassword('Pass12345'));
+  db.prepare(`INSERT INTO users (id,name,email,phone,password_hash,role,status,kyc_status,email_verified_at,phone_verified_at,created_at,updated_at) VALUES (?,?,?,?,?, 'owner','active','none',datetime('now'),datetime('now'),datetime('now'),datetime('now'))`).run(owner2Id,'Owner Two','owner2@test.local','+9100000003', await hashPassword('Pass12345'));
 
   // enable MFA for admin
   const adminSecret = generateTotpSecret();
@@ -156,7 +156,7 @@ test('security and verification flows (25 required cases)', async (t) => {
   });
 
   await t.test('9. email verification token works and cannot be reused', async () => {
-    const reg = await req(base,'POST','/api/auth/register',{body:{name:'Mail User',email:`mail${Date.now()}@test.local`,password:'Pass12345',role:'tenant'}});
+    const reg = await req(base,'POST','/api/auth/register',{body:{name:'Mail User',email:`mail${Date.now()}@test.local`,password:'Pass12345',role:'tenant',phone:'+91900001111'}});
     assert.equal(reg.status, 201);
     const token = reg.data.verification?.email?.demo_token;
     assert.ok(token);
@@ -167,7 +167,7 @@ test('security and verification flows (25 required cases)', async (t) => {
   });
 
   await t.test('10. email verification token expires', async () => {
-    const reg = await req(base,'POST','/api/auth/register',{body:{name:'Mail Exp',email:`mailexp${Date.now()}@test.local`,password:'Pass12345',role:'tenant'}});
+    const reg = await req(base,'POST','/api/auth/register',{body:{name:'Mail Exp',email:`mailexp${Date.now()}@test.local`,password:'Pass12345',role:'tenant',phone:'+91900002222'}});
     assert.equal(reg.status, 201);
     const token = reg.data.verification.email.demo_token;
     assert.ok(token);
@@ -200,7 +200,10 @@ test('security and verification flows (25 required cases)', async (t) => {
     const email=`otpmax${Date.now()}@test.local`;
     const reg = await req(base,'POST','/api/auth/register',{body:{name:'Max',email,password:'Pass12345',role:'tenant', phone:'+91999999999'}});
     assert.equal(reg.status, 201);
-    const tokenUser = reg.data;
+    // confirm email OTP to obtain a session (registration itself issues no tokens)
+    const emailOtp = await req(base,'POST','/api/auth/verify/email/confirm',{body:{email, code: reg.data.verification.email.demo_code}});
+    assert.equal(emailOtp.status, 200);
+    const tokenUser = emailOtp.data;
     // registration already issued an OTP (sandbox demo_code). Use it after failed attempts.
     let code = reg.data.verification?.mobile?.demo_code;
     if (!code) {
@@ -320,6 +323,7 @@ test('security and verification flows (25 required cases)', async (t) => {
     assert.ok(!body.includes(adminSecret));
     // register verification in demo may include demo token/code (sandbox) but never password/hash
     const reg = await req(base,'POST','/api/auth/register',{body:{name:'Leak Test',email:`leak${Date.now()}@test.local`,password:'Pass12345',role:'tenant', phone:'+91111111111'}});
+    assert.equal(reg.status, 201);
     const regBody = JSON.stringify(reg.data);
     assert.ok(!regBody.includes('password_hash'));
     assert.ok(!regBody.includes('Pass12345'));
@@ -333,5 +337,75 @@ test('security and verification flows (25 required cases)', async (t) => {
     const actions = logs.data.items.map(i=>i.action);
     assert.ok(actions.includes('auth.admin_login'));
     assert.ok(actions.includes('property.reviewed'));
+  });
+
+  await t.test('26. mobile number is mandatory on registration and profile update', async () => {
+    const noPhone = await req(base,'POST','/api/auth/register',{body:{name:'No Phone',email:`nophone${Date.now()}@test.local`,password:'Pass12345',role:'tenant'}});
+    assert.equal(noPhone.status, 400);
+    const badPhone = await req(base,'POST','/api/auth/register',{body:{name:'Bad Phone',email:`badphone${Date.now()}@test.local`,password:'Pass12345',role:'tenant',phone:'abc'}});
+    assert.equal(badPhone.status, 400);
+    const freshTenant = await req(base,'POST','/api/auth/login',{body:{email:'tenant@test.local',password:'Pass123456'}});
+    assert.equal(freshTenant.status, 200);
+    const clear = await req(base,'PATCH','/api/auth/me',{token: freshTenant.data.accessToken, body:{phone:''}});
+    assert.equal(clear.status, 400);
+    const formHasOptional = fs.readFileSync(path.resolve('../web/src/pages/Auth.jsx'),'utf8').includes('Mobile number <span className="muted">(optional)</span>');
+    assert.equal(formHasOptional, false);
+  });
+
+  await t.test('27. email OTP is sent on registration and required before login', async () => {
+    const email=`otplogin${Date.now()}@test.local`;
+    const reg = await req(base,'POST','/api/auth/register',{body:{name:'OTP User',email,password:'Pass12345',role:'tenant',phone:'+91988887777'}});
+    assert.equal(reg.status, 201);
+    assert.equal(reg.data.needsVerification, true);
+    assert.equal(!!reg.data.accessToken, false);
+    const code = reg.data.verification?.email?.demo_code;
+    assert.match(code, /^\d{6}$/);
+    assert.match(reg.data.verification?.mobile?.demo_code, /^\d{6}$/);
+    const blocked = await req(base,'POST','/api/auth/login',{body:{email,password:'Pass12345'}});
+    assert.equal(blocked.status, 403);
+    assert.equal(blocked.data.details?.emailVerificationRequired, true);
+    const confirmed = await req(base,'POST','/api/auth/verify/email/confirm',{body:{email, code}});
+    assert.equal(confirmed.status, 200);
+    assert.ok(confirmed.data.accessToken);
+    const reused = await req(base,'POST','/api/auth/verify/email/confirm',{body:{email, code}});
+    assert.equal(reused.status, 400);
+    const login = await req(base,'POST','/api/auth/login',{body:{email,password:'Pass12345'}});
+    assert.equal(login.status, 200);
+    assert.ok(login.data.accessToken);
+  });
+
+  await t.test('28. email OTP expires and enforces max attempts', async () => {
+    const email=`otpexp${Date.now()}@test.local`;
+    const reg = await req(base,'POST','/api/auth/register',{body:{name:'OTP Exp',email,password:'Pass12345',role:'tenant',phone:'+91977776666'}});
+    assert.equal(reg.status, 201);
+    const code = reg.data.verification.email.demo_code;
+    db.prepare("UPDATE email_otp_verifications SET expires_at=datetime('now','-1 hour') WHERE user_id=? AND used_at IS NULL").run(reg.data.user.id);
+    const expired = await req(base,'POST','/api/auth/verify/email/confirm',{body:{email,code}});
+    assert.equal(expired.status, 400);
+    const resent = await req(base,'POST','/api/auth/verify/email/resend',{body:{email}});
+    assert.equal(resent.status, 200);
+    const freshCode = resent.data.delivery.demo_code;
+    assert.match(freshCode, /^\d{6}$/);
+    for (let i=0;i<5;i++) await req(base,'POST','/api/auth/verify/email/confirm',{body:{email,code:'000000'}});
+    const blocked = await req(base,'POST','/api/auth/verify/email/confirm',{body:{email,code:freshCode}});
+    assert.equal(blocked.status, 429);
+  });
+
+  await t.test('29. seeded admin login password is ubdtcse135', async () => {
+    const seedSrc = fs.readFileSync(path.resolve('src/seedData.js'),'utf8');
+    assert.ok(seedSrc.includes("pw: 'ubdtcse135'"));
+    const webSrc = fs.readFileSync(path.resolve('../web/src/pages/Auth.jsx'),'utf8');
+    assert.ok(webSrc.includes("password: 'ubdtcse135'"));
+    const email=`seedadmin${Date.now()}@test.local`; const id=newId();
+    db.prepare(`INSERT INTO users (id,name,email,password_hash,role,status,kyc_status,created_at,updated_at) VALUES (?,?,?,?, 'admin','active','verified',datetime('now'),datetime('now'))`).run(id,'Seed Admin',email, await hashPassword('ubdtcse135'));
+    const sec = generateTotpSecret();
+    db.prepare(`INSERT INTO admin_mfa (user_id,secret_encrypted,enabled,enrolled_at,created_at,updated_at) VALUES (?,?,1,datetime('now'),datetime('now'),datetime('now'))`).run(id, encryptTotpSecret(sec));
+    const step1 = await req(base,'POST','/api/auth/login',{body:{email,password:'ubdtcse135'}});
+    assert.equal(step1.status, 200);
+    assert.equal(step1.data.mfaRequired, true);
+    assert.equal(!!step1.data.accessToken, false);
+    const verified = await req(base,'POST','/api/auth/admin/mfa/verify',{body:{challengeToken:step1.data.challengeToken, code: totp(sec)}});
+    assert.equal(verified.status, 200);
+    assert.ok(verified.data.accessToken);
   });
 });

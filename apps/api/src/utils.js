@@ -39,6 +39,10 @@ export function normalizePhone(phone) {
   return s || null;
 }
 export function isEmail(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '')); }
+export function isPhone(v) {
+  const s = normalizePhone(v);
+  return !!s && /^\+?\d{8,15}$/.test(s);
+}
 export function isStrongPassword(v) {
   const s = String(v || '');
   return s.length >= 8 && s.length <= 128 && /[A-Za-z]/.test(s) && /\d/.test(s);

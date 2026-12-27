@@ -2,7 +2,7 @@
 import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { db, migrate } from '../db.js';
-import { newId, normalizeEmail, isEmail, isStrongPassword } from '../utils.js';
+import { newId, normalizeEmail, normalizePhone, isEmail, isPhone, isStrongPassword } from '../utils.js';
 import { hashPassword } from '../services/password.js';
 import { beginMfaEnrollment, markMfaEnabled, generateRecoveryCodes, getMfa } from '../services/adminSecurity.js';
 import { verifyTotp, decryptTotpSecret } from '../services/totp.js';
@@ -12,9 +12,10 @@ const rl = readline.createInterface({ input, output });
 try {
   const name = (await rl.question('Admin name: ')).trim() || 'RentPlus Admin';
   const email = normalizeEmail(await rl.question('Admin email: '));
-  const phone = (await rl.question('Admin phone (optional): ')).trim() || null;
+  const phone = normalizePhone(await rl.question('Admin phone: '));
   const password = await rl.question('Admin password (min 8, letter+number): ');
   if (!isEmail(email)) throw new Error('Invalid email');
+  if (!isPhone(phone)) throw new Error('A valid mobile number is required');
   if (!isStrongPassword(password)) throw new Error('Weak password');
   const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
   if (exists) throw new Error('User already exists. Use a different email.');

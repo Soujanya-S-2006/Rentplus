@@ -15,7 +15,7 @@ export function seedDatabase() {
     rajesh: { id: newId(), name: 'Rajesh Kumar', email: 'rajesh@owner.local', phone: '+91 90000 22222', pw: 'Owner@123', role: 'owner', kyc: 'verified' },
     priya: { id: newId(), name: 'Priya Nair', email: 'priya@owner.local', phone: '+91 90000 33333', pw: 'Owner@123', role: 'owner', kyc: 'verified' },
     suresh: { id: newId(), name: 'Suresh Reddy', email: 'suresh@owner.local', phone: '+91 90000 44444', pw: 'Owner@123', role: 'owner', kyc: 'pending' },
-    admin: { id: newId(), name: 'RentPlus Admin', email: 'admin@rentplus.local', phone: '+91 90000 00000', pw: 'Admin@123', role: 'admin', kyc: 'verified' },
+    admin: { id: newId(), name: 'RentPlus Admin', email: 'admin@rentplus.local', phone: '+91 90000 00000', pw: 'ubdtcse135', role: 'admin', kyc: 'verified' },
   };
   const insUser = db.prepare(`INSERT INTO users (id, name, email, phone, password_hash, role, status, kyc_status, email_verified_at, phone_verified_at, password_changed_at, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, 'active', ?, datetime('now'), datetime('now'), datetime('now'), datetime('now'), datetime('now'))`);

@@ -1,10 +1,10 @@
 # Security Test Report
 
 Date: 2026-12-27 (local run)
-Scope: RentPlus API/Web security hardening pass (admin private auth + MFA, verification, RBAC, KYC/property workflows)
+Scope: RentPlus API/Web security hardening pass (admin private auth + MFA, mandatory mobile, email OTP before login, verification, RBAC, KYC/property workflows)
 
 ## Automated checks run
-- `node --disable-warning=ExperimentalWarning --test --test-timeout=30000 tests/security.test.js` (apps/api): **PASS** (26 tests, 0 fail). Includes the 25 required security cases requested (admin MFA gate, invalid password/MFA, lockout, TOTP enrollment/login, recovery-code single use, email token single-use+expiry, mobile OTP single-use+expiry+max attempts, RBAC/IDOR/property approval checks, invalid upload rejection, missing/invalid token rejection, refresh/logout invalidation, password-reset expiry/reuse, suspended admin blocked, unverified owner restricted, hidden admin routes blocked, no secret leakage in responses, audit log entries).
+- `node --disable-warning=ExperimentalWarning --test --test-timeout=30000 tests/security.test.js` (apps/api): **PASS** (30 tests / 29 cases, 0 fail). Includes the 25 required security cases requested (admin MFA gate, invalid password/MFA, lockout, TOTP enrollment/login, recovery-code single use, email token/OTP single-use+expiry, mobile OTP single-use+expiry+max attempts, RBAC/IDOR/property approval checks, invalid upload rejection, missing/invalid token rejection, refresh/logout invalidation, password-reset expiry/reuse, suspended admin blocked, unverified owner restricted, hidden admin routes blocked, no secret leakage in responses, audit log entries) plus: mandatory mobile on registration/profile, email OTP issued on registration and required before login, email OTP expiry/max attempts/resend, and seeded admin password `ubdtcse135` + MFA challenge.
 - `npm run build` (apps/web): **PASS** (Vite production build).
 
 ## Implemented (code-backed)
@@ -13,7 +13,10 @@ Scope: RentPlus API/Web security hardening pass (admin private auth + MFA, verif
 - Admin login flow: password verification -> MFA challenge (no full admin session/token issued) -> TOTP or recovery code verification -> full admin session.
 - Admin TOTP MFA: per-admin secret encrypted at rest (`MFA_ENCRYPTION_KEY`), QR/otpauth enrollment, 6-digit verification, replay/counter check, recovery codes generated once and stored hashed (single-use), MFA enable/disable/recovery regeneration require password re-auth (+TOTP for sensitive actions).
 - Admin security controls: lockout/progressive failed-attempt handling, login history + security events, session listing, logout-all/revoke sessions (`token_version` bump), password change/reset revokes sessions, audit logs.
-- Real configurable verification plumbing: Email token verification via `EMAIL_PROVIDER=mock|smtp` (Nodemailer SMTP), SMS OTP via `SMS_PROVIDER=mock|twilio` (Twilio REST). Tokens/OTPs hashed, expiry, single-use; mobile OTP max attempts + resend cooldown (cooldown enforced outside demo). Demo codes/tokens returned only in sandbox/mock mode.
+- Real configurable verification plumbing: 6-digit email OTP + single-use verification link/token via `EMAIL_PROVIDER=mock|smtp` (Nodemailer SMTP), SMS OTP via `SMS_PROVIDER=mock|twilio` (Twilio REST). Codes/tokens hashed, expiry, single-use; email + mobile OTP max attempts + resend cooldown (cooldown enforced outside demo). Demo codes/tokens returned only in sandbox/mock mode.
+- Mandatory mobile number: registration and profile updates require a valid phone; UI no longer marks mobile as optional; admin bootstrap script also requires phone.
+- Email OTP before login: registration sends a 6-digit OTP to the email and issues no session; `/auth/login` blocks unverified accounts (`403`, `details.emailVerificationRequired`) until the email OTP (or link/token) is confirmed via `/auth/verify/email/confirm`, which then signs in non-admin users. Public rate-limited resend via `/auth/verify/email/resend`.
+- Sandbox demo admin password: `ubdtcse135` (seeded in DEMO_MODE only; mandatory TOTP MFA still enforced at login).
 - Upload hardening: MIME sniffing from bytes for KYC/property docs; rejects invalid type.
 - RBAC/IDOR protections preserved/enforced on admin/owner routes; protected routes reject missing/invalid tokens; suspended users blocked.
 

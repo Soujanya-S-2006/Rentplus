@@ -33,23 +33,37 @@ function ensureSmsProviderReadyForProd() {
 
 export async function createEmailVerification(userId, email) {
   ensureEmailProviderReadyForProd();
+  // Resend cooldown (skipped in sandbox/demo to keep local testing smooth).
+  const latestOtp = db.prepare(`SELECT * FROM email_otp_verifications WHERE user_id=? AND email=? AND used_at IS NULL ORDER BY created_at DESC LIMIT 1`).get(userId, email);
+  if (!config.demoMode && latestOtp && latestOtp.resend_available_at && !isExpired(latestOtp.resend_available_at)) {
+    throw new HttpError(429, 'Please wait before requesting another email OTP.');
+  }
   const token = crypto.randomBytes(32).toString('hex');
+  const code = randomCode();
   const id = newId();
   const expiresAt = nowPlusMinutes(EMAIL_TOKEN_EXPIRY_MIN);
-  // invalidate previous unused tokens for same user/email
+  const otpExpiresAt = nowPlusMinutes(OTP_EXPIRY_MIN);
+  const resendAvailableAt = new Date(Date.now() + 60 * 1000).toISOString().replace('T',' ').slice(0,19);
+  // invalidate previous unused tokens/OTPs for same user/email
   db.prepare("UPDATE email_verification_tokens SET used_at = datetime('now') WHERE user_id = ? AND email = ? AND used_at IS NULL").run(userId, email);
+  db.prepare("UPDATE email_otp_verifications SET used_at = datetime('now') WHERE user_id = ? AND email = ? AND used_at IS NULL").run(userId, email);
   db.prepare(`INSERT INTO email_verification_tokens (id,user_id,email,token_hash,expires_at,created_at) VALUES (?,?,?,?,?,datetime('now'))`).run(id, userId, email, hash(token), expiresAt);
+  db.prepare(`INSERT INTO email_otp_verifications (id,user_id,email,code_hash,expires_at,max_attempts,resend_available_at,created_at) VALUES (?,?,?,?,?,?,?,datetime('now'))`)
+    .run(newId(), userId, email, hash(code), otpExpiresAt, config.otpMaxAttempts, resendAvailableAt);
   const verifyUrl = `${config.publicWebUrl.replace(/\/$/,'')}/verify?channel=email&token=${encodeURIComponent(token)}&email=${encodeURIComponent(email)}`;
   const delivery = await sendEmail({
     to: email,
-    subject: 'Verify your RentPlus email',
-    text: `Verify your RentPlus email by opening this link: ${verifyUrl}\nThis link expires in ${EMAIL_TOKEN_EXPIRY_MIN} minutes.`,
-    html: `<p>Verify your RentPlus email by clicking the link below.</p><p><a href="${verifyUrl}">Verify email</a></p><p>This link expires in ${EMAIL_TOKEN_EXPIRY_MIN} minutes.</p>`,
+    subject: 'Your RentPlus email verification OTP',
+    text: `Your RentPlus email verification OTP is ${code}. It expires in ${OTP_EXPIRY_MIN} minutes.\nYou can also verify by opening this link: ${verifyUrl} (expires in ${EMAIL_TOKEN_EXPIRY_MIN} minutes).`,
+    html: `<p>Your RentPlus email verification OTP is <b>${code}</b>. It expires in ${OTP_EXPIRY_MIN} minutes.</p><p>Or <a href="${verifyUrl}">verify your email by link</a> (expires in ${EMAIL_TOKEN_EXPIRY_MIN} minutes).</p>`,
   });
-  // Sandbox only: expose token for local demo when no real delivery.
-  if (config.demoMode && !delivery.delivered) delivery.demo_token = token;
+  // Sandbox only: expose OTP/token for local demo when no real delivery.
+  if (config.demoMode && !delivery.delivered) {
+    delivery.demo_code = code;
+    delivery.demo_token = token;
+  }
   delivery.sandbox = !!delivery.sandbox || config.demoMode;
-  return { id, expiresAt, delivery, destination_masked: maskDest('email', email) };
+  return { id, expiresAt, otpExpiresAt, delivery, destination_masked: maskDest('email', email) };
 }
 
 export function consumeEmailVerificationToken(token) {
@@ -58,9 +72,28 @@ export function consumeEmailVerificationToken(token) {
   if (row.used_at) throw new HttpError(400, 'This verification link was already used.');
   if (isExpired(row.expires_at)) throw new HttpError(400, 'Verification link expired. Request a new one.');
   db.prepare("UPDATE email_verification_tokens SET used_at = datetime('now') WHERE id = ?").run(row.id);
+  db.prepare("UPDATE email_otp_verifications SET used_at = datetime('now') WHERE user_id = ? AND email = ? AND used_at IS NULL").run(row.user_id, row.email);
   db.prepare("UPDATE users SET email_verified_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND email = ?").run(row.user_id, row.email);
   return row;
 }
+
+export function verifyEmailOtp(userId, email, code) {
+  const row = db.prepare(`SELECT * FROM email_otp_verifications WHERE user_id=? AND email=? AND used_at IS NULL ORDER BY created_at DESC LIMIT 1`).get(userId, email);
+  if (!row) throw new HttpError(400, 'No pending email OTP found. Request a new code.');
+  if (row.attempts >= row.max_attempts) throw new HttpError(429, 'Too many invalid attempts. Request a new OTP.');
+  if (isExpired(row.expires_at)) throw new HttpError(400, 'Email OTP expired. Request a new code.');
+  if (row.code_hash !== hash(String(code||'').trim())) {
+    db.prepare('UPDATE email_otp_verifications SET attempts = attempts + 1 WHERE id = ?').run(row.id);
+    throw new HttpError(400, 'Invalid verification code.');
+  }
+  db.prepare("UPDATE email_otp_verifications SET used_at = datetime('now') WHERE id = ?").run(row.id);
+  db.prepare("UPDATE email_verification_tokens SET used_at = datetime('now') WHERE user_id = ? AND email = ? AND used_at IS NULL").run(userId, email);
+  db.prepare("UPDATE users SET email_verified_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND email = ?").run(userId, email);
+  return true;
+}
+
+// Alias for symmetry with mobile OTP flow; issues a fresh email OTP (+ link).
+export const createEmailOtp = createEmailVerification;
 
 export async function createMobileOtp(userId, phone) {
   ensureSmsProviderReadyForProd();
