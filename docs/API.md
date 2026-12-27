@@ -1,0 +1,56 @@
+# RentPlus API Summary (Security/Verification Upgrade)
+
+Base URL: `http://localhost:4000/api`
+Auth: `Authorization: Bearer <accessToken>` for protected endpoints. Refresh tokens are rotated via `/auth/refresh`.
+
+## Auth
+- `POST /auth/register` `{name,email,phone?,password,role:"tenant"|"owner"}` -> creates tenant/owner only (admin role rejected). Returns tokens + sandbox verification delivery.
+- `POST /auth/login` `{email,password}` -> tokens + user. Lockout after repeated failures.
+- `POST /auth/refresh` `{refreshToken}` -> rotated tokens.
+- `POST /auth/logout` `{refreshToken}` -> revokes refresh token.
+- `POST /auth/logout-all` (auth) -> revokes all user sessions.
+- `GET /auth/me` (auth) -> current user.
+- `PATCH /auth/me` (auth) `{name?,phone?}`.
+- `POST /auth/verify/request` (auth) `{channel:"email"|"mobile", destination?}` -> sandbox OTP.
+- `POST /auth/verify/confirm` (auth) `{channel,destination?,code}`.
+- `POST /auth/forgot-password` `{email}` -> generic response; sandbox reset token in demo mode.
+- `POST /auth/reset-password` `{token,password}`.
+- `POST /auth/change-password` (auth) `{currentPassword,newPassword}`.
+
+## Owner KYC
+- `GET /owner/me/kyc` (owner) -> KYC record, docs, history.
+- `POST /owner/me/kyc` (owner, multipart form) fields: `full_legal_name,address,contact_phone,contact_email,identity_doc_type,address_doc_type,ownership_doc_type,consent=true`; files `documents[]` (PDF/JPG/PNG/WEBP). Sets status PENDING.
+- `GET /owner/me/kyc/documents/:docId` (owner) -> private document download.
+- `POST /owner/kyc` (legacy sandbox endpoint, owner) `{consent:true}`.
+
+## Properties
+- `GET /properties` public, approved+active only. Filters: `q,type,min,max,bhk,furnishing,gender,sort`.
+- `GET /properties/:id` public only when APPROVED+active; owner/admin can view own/non-public.
+- `POST /properties` (owner/admin, multipart) creates listing. Owner must be KYC VERIFIED; owner submissions become `PENDING_VERIFICATION` and hidden until admin approval. Files `documents[]` for ownership/authorization proof.
+- `PATCH /properties/:id` (owner/admin, multipart) edits; material owner edits to approved/rejected listings move back to pending review.
+- `POST /properties/:id/confirm-availability` (owner/admin) approved listings only.
+- `GET /properties/mine` (owner/admin).
+- `GET /properties/:id/documents/:docId` (owner/admin).
+
+## Admin (admin role required)
+- `GET /admin/stats`
+- `GET /admin/owners` / `GET /admin/kyc/:kycId` / `GET /admin/kyc/:kycId/documents/:docId`
+- `PATCH /admin/kyc/:kycId` `{status:"UNDER_REVIEW"|"VERIFIED"|"REJECTED"|"RESUBMISSION_REQUIRED", reason?}`
+- `GET /admin/users`
+- `PATCH /admin/users/:id/status` `{status:"active"|"suspended", reason?}`
+- `POST /admin/users/:id/revoke-sessions`
+- `GET /admin/properties` / `GET /admin/properties/:id/verification`
+- `PATCH /admin/properties/:id/verification` `{status:"UNDER_REVIEW"|"APPROVED"|"REJECTED"|"SUSPENDED", reason?}`
+- `GET /admin/property-documents/:docId`
+- `GET /admin/reports` / `PATCH /admin/reports/:id` `{status}`
+- `GET /admin/audit-logs?limit=100`
+
+## Notifications
+- `GET /notifications` (auth)
+- `POST /notifications/:id/read` (auth)
+- `POST /notifications/read-all` (auth)
+
+## Notes
+- All sensitive actions are server-side authorized; frontend hiding is not relied on.
+- Public property APIs never return pending/rejected/suspended listings.
+- Private KYC/property documents are stored outside public static serving and require authorized access.

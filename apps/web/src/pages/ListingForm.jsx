@@ -62,11 +62,22 @@ export default function ListingForm() {
     setBusy(true);
     setError(null);
     try {
+      const fd = new FormData();
+      const body = payload();
+      Object.entries(body).forEach(([k, v]) => {
+        if (v === undefined || v === null) return;
+        if (Array.isArray(v)) fd.append(k, JSON.stringify(v));
+        else fd.append(k, String(v));
+      });
+      fd.set('submit_for_verification', 'true');
+      const docInput = document.getElementById('property-docs');
+      if (docInput?.files) Array.from(docInput.files).forEach((file) => fd.append('documents', file));
+
       if (id) {
-        await api(`/properties/${id}`, { method: 'PATCH', body: payload() });
+        await api(`/properties/${id}`, { method: 'PATCH', formData: fd });
         nav(`/property/${id}`);
       } else {
-        const res = await api('/properties', { method: 'POST', body: payload() });
+        const res = await api('/properties', { method: 'POST', formData: fd });
         if (res.duplicate_check?.status && res.duplicate_check.status !== 'clear') {
           setDup({ ...res.duplicate_check, newId: res.property.id });
         } else {
@@ -205,8 +216,15 @@ export default function ListingForm() {
           <label><span>Video tour link <span className="muted">(YouTube or any video link, optional)</span></span><input value={f.video_url} onChange={set('video_url')} placeholder="https://youtube.com/watch?v=…" /></label>
         </fieldset>
 
+        <fieldset>
+          <legend>Ownership / authorization documents (private)</legend>
+          <p className="small muted">Upload ownership proof or legally valid rental authorization for this property. Files are stored privately and reviewed only by admins. Do not upload real Aadhaar/PAN numbers in demo mode.</p>
+          <label>Documents (PDF/JPG/PNG/WEBP)<input id="property-docs" type="file" multiple accept=".pdf,image/jpeg,image/png,image/webp" /></label>
+          <p className="small muted">On submit, the listing goes to <b>PENDING_VERIFICATION</b> and becomes public only after admin approval.</p>
+        </fieldset>
+
         <div className="row gap-sm">
-          <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : id ? 'Save changes' : 'Publish listing'}</button>
+          <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : id ? 'Save & resubmit' : 'Submit for verification'}</button>
           <Link to="/owner" className="btn btn-ghost">Cancel</Link>
         </div>
       </form>

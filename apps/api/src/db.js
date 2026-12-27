@@ -1,15 +1,13 @@
-import fs from 'node:fs';
+﻿import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { config } from './config.js';
 
-// Uses Node's built-in SQLite (Node 22.5+), so nothing has to be compiled on install.
 fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
 
 const raw = new DatabaseSync(config.dbPath);
-raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 
-// Named parameters (@name) may be passed as an object holding extra keys; keep only the ones the SQL uses.
 function prepare(sql) {
   const stmt = raw.prepare(sql);
   const names = new Set([...sql.matchAll(/[@$]([A-Za-z_]\w*)/g)].map((m) => m[1]));
@@ -29,9 +27,9 @@ function prepare(sql) {
 export const db = {
   prepare,
   exec: (sql) => raw.exec(sql),
+  pragma: (s) => raw.prepare(`PRAGMA ${s}`).all(),
 };
 
-/** Runs fn inside a transaction and returns its result. */
 export function transaction(fn) {
   raw.exec('BEGIN');
   try {
@@ -44,6 +42,13 @@ export function transaction(fn) {
   }
 }
 
+function hasColumn(table, column) {
+  return db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
+}
+function ensureColumn(table, column, ddl) {
+  if (!hasColumn(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+}
+
 export function createSchema() {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -53,8 +58,16 @@ export function createSchema() {
       phone TEXT,
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL CHECK (role IN ('tenant','owner','admin')),
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended')),
       kyc_status TEXT NOT NULL DEFAULT 'none' CHECK (kyc_status IN ('none','pending','verified','rejected')),
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      email_verified_at TEXT,
+      phone_verified_at TEXT,
+      password_changed_at TEXT,
+      failed_login_count INTEGER NOT NULL DEFAULT 0,
+      locked_until TEXT,
+      last_login_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
     CREATE TABLE IF NOT EXISTS refresh_tokens (
@@ -63,6 +76,11 @@ export function createSchema() {
       token_hash TEXT NOT NULL,
       expires_at TEXT NOT NULL,
       revoked INTEGER NOT NULL DEFAULT 0,
+      revoked_at TEXT,
+      replaced_by TEXT,
+      user_agent TEXT,
+      ip TEXT,
+      last_used_at TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -96,7 +114,13 @@ export function createSchema() {
       lump_sum INTEGER,
       status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','hidden','rented')),
       availability_confirmed_at TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      verification_status TEXT NOT NULL DEFAULT 'APPROVED' CHECK (verification_status IN ('DRAFT','PENDING_VERIFICATION','UNDER_REVIEW','APPROVED','REJECTED','SUSPENDED')),
+      verification_reason TEXT,
+      verification_submitted_at TEXT,
+      verification_reviewed_at TEXT,
+      verification_reviewed_by TEXT REFERENCES users(id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
     CREATE TABLE IF NOT EXISTS reviews (
@@ -158,11 +182,171 @@ export function createSchema() {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS owner_kyc (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      full_legal_name TEXT NOT NULL,
+      contact_email TEXT,
+      contact_phone TEXT,
+      address TEXT,
+      identity_doc_type TEXT,
+      address_doc_type TEXT,
+      ownership_doc_type TEXT,
+      consent INTEGER NOT NULL DEFAULT 0,
+      consent_at TEXT,
+      status TEXT NOT NULL DEFAULT 'NOT_SUBMITTED' CHECK (status IN ('NOT_SUBMITTED','PENDING','UNDER_REVIEW','VERIFIED','REJECTED','RESUBMISSION_REQUIRED')),
+      rejection_reason TEXT,
+      submitted_at TEXT,
+      reviewed_by TEXT REFERENCES users(id),
+      reviewed_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS kyc_documents (
+      id TEXT PRIMARY KEY,
+      owner_kyc_id TEXT NOT NULL REFERENCES owner_kyc(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      doc_type TEXT NOT NULL CHECK (doc_type IN ('identity','address','ownership_proof','rental_authorization','other')),
+      original_name TEXT NOT NULL,
+      storage_key TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      sha256 TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS kyc_verification_history (
+      id TEXT PRIMARY KEY,
+      owner_kyc_id TEXT NOT NULL REFERENCES owner_kyc(id) ON DELETE CASCADE,
+      actor_user_id TEXT REFERENCES users(id),
+      action TEXT NOT NULL,
+      from_status TEXT,
+      to_status TEXT,
+      reason TEXT,
+      metadata_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS property_documents (
+      id TEXT PRIMARY KEY,
+      property_id TEXT NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      doc_type TEXT NOT NULL CHECK (doc_type IN ('ownership_proof','rental_authorization','supporting')),
+      original_name TEXT NOT NULL,
+      storage_key TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      sha256 TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS property_verification_history (
+      id TEXT PRIMARY KEY,
+      property_id TEXT NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+      actor_user_id TEXT REFERENCES users(id),
+      action TEXT NOT NULL,
+      from_status TEXT,
+      to_status TEXT,
+      reason TEXT,
+      metadata_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS contact_verifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      channel TEXT NOT NULL CHECK (channel IN ('email','mobile')),
+      destination TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 5,
+      verified_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      data_json TEXT,
+      read_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id TEXT PRIMARY KEY,
+      actor_user_id TEXT REFERENCES users(id),
+      actor_role TEXT,
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL,
+      target_id TEXT,
+      reason TEXT,
+      before_json TEXT,
+      after_json TEXT,
+      ip TEXT,
+      user_agent TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_users_role_status ON users(role, status);
     CREATE INDEX IF NOT EXISTS idx_properties_owner ON properties(owner_id);
+    CREATE INDEX IF NOT EXISTS idx_properties_statuses ON properties(status, verification_status);
     CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id);
     CREATE INDEX IF NOT EXISTS idx_comments_prop ON comments(property_id);
     CREATE INDEX IF NOT EXISTS idx_reviews_prop ON reviews(property_id);
+    CREATE INDEX IF NOT EXISTS idx_refresh_user ON refresh_tokens(user_id, revoked);
+    CREATE INDEX IF NOT EXISTS idx_reset_user ON password_reset_tokens(user_id, used_at);
+    CREATE INDEX IF NOT EXISTS idx_contact_user ON contact_verifications(user_id, channel, verified_at);
+    CREATE INDEX IF NOT EXISTS idx_kyc_docs_kyc ON kyc_documents(owner_kyc_id);
+    CREATE INDEX IF NOT EXISTS idx_prop_docs_prop ON property_documents(property_id);
+    CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read_at);
+    CREATE INDEX IF NOT EXISTS idx_audit_target ON admin_audit_logs(target_type, target_id);
   `);
+}
+
+export function migrate() {
+  createSchema();
+  // Additive migrations for existing DBs.
+  ensureColumn('users', 'status', "status TEXT NOT NULL DEFAULT 'active'");
+  ensureColumn('users', 'email_verified_at', 'email_verified_at TEXT');
+  ensureColumn('users', 'phone_verified_at', 'phone_verified_at TEXT');
+  ensureColumn('users', 'password_changed_at', 'password_changed_at TEXT');
+  ensureColumn('users', 'failed_login_count', 'failed_login_count INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('users', 'locked_until', 'locked_until TEXT');
+  ensureColumn('users', 'last_login_at', 'last_login_at TEXT');
+  ensureColumn('users', 'updated_at', "updated_at TEXT NOT NULL DEFAULT (datetime('now'))");
+
+  ensureColumn('refresh_tokens', 'revoked_at', 'revoked_at TEXT');
+  ensureColumn('refresh_tokens', 'replaced_by', 'replaced_by TEXT');
+  ensureColumn('refresh_tokens', 'user_agent', 'user_agent TEXT');
+  ensureColumn('refresh_tokens', 'ip', 'ip TEXT');
+  ensureColumn('refresh_tokens', 'last_used_at', 'last_used_at TEXT');
+
+  ensureColumn('properties', 'verification_status', "verification_status TEXT NOT NULL DEFAULT 'APPROVED'");
+  ensureColumn('properties', 'verification_reason', 'verification_reason TEXT');
+  ensureColumn('properties', 'verification_submitted_at', 'verification_submitted_at TEXT');
+  ensureColumn('properties', 'verification_reviewed_at', 'verification_reviewed_at TEXT');
+  ensureColumn('properties', 'verification_reviewed_by', 'verification_reviewed_by TEXT');
+  ensureColumn('properties', 'updated_at', "updated_at TEXT NOT NULL DEFAULT (datetime('now'))");
+
+  // Preserve existing data: existing active listings are treated as approved/public.
+  db.prepare("UPDATE properties SET verification_status = 'APPROVED' WHERE verification_status IS NULL OR verification_status = ''").run();
+  // Existing seeded users are considered verified for demo continuity.
+  db.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, created_at) WHERE email_verified_at IS NULL").run();
+  db.prepare("UPDATE users SET status = 'active' WHERE status IS NULL OR status = ''").run();
 }
 
 export function isEmpty() {
@@ -171,18 +355,11 @@ export function isEmpty() {
 
 export function resetDatabase() {
   db.exec(`
-    DROP TABLE IF EXISTS reports;
-    DROP TABLE IF EXISTS tours;
-    DROP TABLE IF EXISTS messages;
-    DROP TABLE IF EXISTS conversations;
-    DROP TABLE IF EXISTS comments;
-    DROP TABLE IF EXISTS reviews;
-    DROP TABLE IF EXISTS properties;
-    DROP TABLE IF EXISTS refresh_tokens;
-    DROP TABLE IF EXISTS users;
+    DROP TABLE IF EXISTS admin_audit_logs; DROP TABLE IF EXISTS notifications; DROP TABLE IF EXISTS contact_verifications;
+    DROP TABLE IF EXISTS password_reset_tokens; DROP TABLE IF EXISTS property_verification_history; DROP TABLE IF EXISTS property_documents;
+    DROP TABLE IF EXISTS kyc_verification_history; DROP TABLE IF EXISTS kyc_documents; DROP TABLE IF EXISTS owner_kyc;
+    DROP TABLE IF EXISTS reports; DROP TABLE IF EXISTS tours; DROP TABLE IF EXISTS messages; DROP TABLE IF EXISTS conversations;
+    DROP TABLE IF EXISTS comments; DROP TABLE IF EXISTS reviews; DROP TABLE IF EXISTS properties; DROP TABLE IF EXISTS refresh_tokens; DROP TABLE IF EXISTS users;
   `);
   createSchema();
 }
-
-// Make sure tables exist before any other module prepares statements.
-createSchema();

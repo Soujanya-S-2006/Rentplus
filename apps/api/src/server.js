@@ -1,9 +1,10 @@
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import { config } from './config.js';
-import { createSchema, isEmpty, transaction } from './db.js';
+import { migrate, isEmpty, transaction } from './db.js';
 import { seedDatabase } from './seedData.js';
-import { requireAuth, requireRole } from './auth.js';
+import { apiLimiter, authLimiter, otpLimiter, securityHeaders } from './middleware/security.js';
 import { HttpError } from './utils.js';
 import { aiHealth } from './ai.js';
 import authRoutes from './routes/auth.js';
@@ -11,45 +12,59 @@ import propertyRoutes from './routes/properties.js';
 import chatRoutes from './routes/chat.js';
 import tourRoutes from './routes/tours.js';
 import adminRoutes from './routes/admin.js';
+import kycRoutes from './routes/kyc.js';
+import notificationRoutes from './routes/notifications.js';
 
-// Create tables and seed demo data on first start.
-createSchema();
-if (isEmpty()) {
+migrate();
+if (isEmpty() && config.allowDemoSeed) {
   const r = transaction(seedDatabase);
   console.log(`[db] First start: seeded ${r.users} demo users and ${r.properties} listings`);
 }
 
 const app = express();
-app.use(cors({ origin: config.corsOrigin, credentials: true }));
+app.set('trust proxy', 1);
+app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
+app.use(securityHeaders);
+app.use(cors({ origin: config.corsOrigin, credentials: true, methods: ['GET','POST','PATCH','PUT','DELETE','OPTIONS'], allowedHeaders: ['Content-Type','Authorization'] }));
 app.use(express.json({ limit: '1mb' }));
+app.use(apiLimiter);
 
 app.get('/api/health', async (_req, res) => {
-  res.json({ status: 'ok', service: 'rentplus-api', db: 'sqlite', ai_service: await aiHealth() });
+  res.json({ status: 'ok', service: 'rentplus-api', db: 'sqlite', ai_service: await aiHealth(), sandbox: true, demoMode: config.demoMode });
 });
+
+// Rate-limit sensitive endpoints
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
+app.use('/api/auth/forgot-password', authLimiter);
+app.use('/api/auth/reset-password', authLimiter);
+app.use('/api/auth/verify', otpLimiter);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/properties', propertyRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/tours', tourRoutes);
 app.use('/api/admin', adminRoutes);
-
-// Sandbox eKYC: an owner submits for verification; an admin approves it.
-app.post('/api/owner/kyc', requireAuth, requireRole('owner'), (req, res) => {
-  if (!req.body?.consent) throw new HttpError(400, 'Consent under the DPDP Act 2023 is required');
-  if (req.user.kyc_status !== 'verified') db.prepare("UPDATE users SET kyc_status = 'pending' WHERE id = ?").run(req.user.id);
-  res.json({ ok: true, kyc_status: req.user.kyc_status === 'verified' ? 'verified' : 'pending', sandbox: true });
-});
+app.use('/api/owner', kycRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found')));
 
-// eslint-disable-next-line no-unused-vars
 app.use((err, _req, res, _next) => {
   const status = err.status || (err.type === 'entity.parse.failed' ? 400 : 500);
   if (status >= 500) console.error(err);
-  res.status(status).json({ error: status >= 500 ? 'Something went wrong on the server' : err.message });
+  const payload = { error: status >= 500 ? 'Something went wrong on the server' : err.message };
+  if (err.details) payload.details = err.details;
+  res.status(status).json(payload);
 });
 
-app.listen(config.port, () => {
-  console.log(`RentPlus API running on http://localhost:${config.port}`);
-  console.log(`SQLite database: ${config.dbPath}`);
-});
+
+export { app };
+
+if (process.env.NODE_ENV !== 'test') {
+  app.listen(config.port, () => {
+    console.log(`RentPlus API running on http://localhost:${config.port}`);
+    console.log(`SQLite database: ${config.dbPath}`);
+    console.log(`Sandbox mode: ${config.demoMode ? 'ON (demo OTP/reset codes returned by API; no real Aadhaar/PAN)' : 'OFF'}`);
+  });
+}

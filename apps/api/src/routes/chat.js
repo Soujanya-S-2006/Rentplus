@@ -50,6 +50,9 @@ r.get('/unread', (req, res) => {
 r.post('/conversations', (req, res) => {
   const p = db.prepare('SELECT * FROM properties WHERE id = ?').get(req.body?.property_id);
   if (!p) throw new HttpError(404, 'Listing not found');
+  const isPublic = p.status === 'active' && p.verification_status === 'APPROVED';
+  const canManage = req.user.role === 'admin' || req.user.id === p.owner_id;
+  if (!isPublic && !canManage) throw new HttpError(404, 'Listing not found');
   if (p.owner_id === req.user.id) throw new HttpError(400, 'This is your own listing');
   let c = db.prepare('SELECT * FROM conversations WHERE property_id = ? AND tenant_id = ?').get(p.id, req.user.id);
   if (!c) {

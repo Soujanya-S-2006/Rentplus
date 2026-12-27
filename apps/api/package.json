@@ -9,14 +9,23 @@
     "dev": "node --disable-warning=ExperimentalWarning --watch src/server.js",
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
     "seed": "node --disable-warning=ExperimentalWarning src/seed.js",
-    "build": "node -e \"console.log('API is plain JavaScript - no build step needed')\""
+    "build": "node -e \"console.log('API is plain JavaScript - no build step needed')\"",
+    "migrate": "node --disable-warning=ExperimentalWarning src/migrate.js",
+    "test": "node --disable-warning=ExperimentalWarning --test",
+    "create-admin": "node --disable-warning=ExperimentalWarning src/scripts/create-admin.js"
   },
   "dependencies": {
+    "argon2": "^0.44.0",
     "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "jsonwebtoken": "^9.0.2"
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.2",
+    "zod": "^3.24.2"
   },
   "engines": {
     "node": ">=22.5"

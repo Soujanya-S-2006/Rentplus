@@ -30,46 +30,60 @@ A full-stack, SQLite-powered implementation of the RentPlus PRD extended with **
 Requires **Node.js 22.5 or newer** (Node 24 recommended) (and Python 3.10+ only for the optional AI service).
 
 1. **One-time setup** – from this folder:
-   ```bash
+   ``bash
    copy .env.example .env        # Windows   (macOS/Linux: cp .env.example .env)
    npm run install:all
-   ```
+   ``
 2. **Terminal 1 – Backend API** (Express + SQLite, port 4000; creates and seeds the database on first start):
-   ```bash
+   ``bash
    npm run dev:api
-   ```
+   ``
 3. **Terminal 2 – Frontend** (Vite React, port 5173):
-   ```bash
+   ``bash
    npm run dev:web
-   ```
+   ``
    Open **http://localhost:5173** and sign in with a demo account above (the sign-in page has one-click demo buttons).
 4. *(Optional)* **Terminal 3 – Python FastAPI AI Service** (port 8000):
-   ```bash
+   ``bash
    python -m venv apps/ai-service/.venv
    apps\ai-service\.venv\Scripts\activate      # Windows   (macOS/Linux: source apps/ai-service/.venv/bin/activate)
    pip install -r apps/ai-service/requirements.txt
    npm run start:ai
-   ```
+   ``
    If the Python AI service is offline, the Express API automatically uses its built-in fallback estimator and duplicate detector so every flow keeps working.
 
 **Reset the demo data:** stop the API and run `npm run seed`.
 
 ## Project Structure
-```
+``
 apps/
   api/          Express + node:sqlite backend (src/server.js, src/routes/*, data/rentplus.db)
   web/          Vite + React frontend (src/pages/*, src/components/*)
   ai-service/   Python FastAPI fair-rent + duplicate-detection service
-```
+``
 The frontend calls `/api/...`; Vite forwards those requests to the backend on port 4000.
 
-## Scope of this build
-Implemented: sign in / register (JWT + rotating refresh tokens, bcrypt), listing search and filters for all categories
-(houses, apartments, villas, studios, hostels, PGs, lease), listing pages with photo gallery, video tour, Google Maps
-open/directions/embedded map, explainable Trust Score, AI fair-rent check, availability freshness, star ratings with owner
-replies, public Q&A comments, direct owner–tenant chat with unread counts, tour scheduling, tenant reports,
-owner dashboard (add/edit/confirm/mark rented/delete), sandbox owner verification, admin console (owner verification,
-reports, duplicate check).
 
-Not included yet: mobile OTP sign-in, ownership-proof file uploads, QR codes, trust-score history and the AI Copilot assistant.
-Photos are added as image links rather than uploads.
+## Security & Verification Upgrade (implemented)
+- Secure auth: tenant/owner registration, login/logout, rotating refresh tokens, forgot/reset password, change password, email/mobile verification endpoints (sandbox/mock adapter; no real SMS/email sent). Passwords hashed with Argon2id for new passwords; legacy bcrypt hashes are verified and rehashed on login.
+- RBAC & hardening: server-side role checks, suspended-account blocking, login rate limiting/lockout, helmet security headers, API rate limits, input validation, no public admin registration, admin creation via `npm --prefix apps/api run create-admin`.
+- Owner KYC (sandbox/manual review): owner submits legal/contact/address details + identity/address/ownership-or-authorization document types and private document uploads (PDF/JPG/PNG/WEBP). Admin reviews, approves/rejects/requests resubmission with reason. Status history + notifications + audit logs. No real Aadhaar/PAN numbers in demo; no fake government verification claim.
+- Property verification: only KYC-VERIFIED owners can submit properties. New/edited listings enter PENDING_VERIFICATION (or draft), admin reviews ownership/authorization docs and approves/rejects/suspends with reason. Public search/detail returns only APPROVED + active listings.
+- Admin controls: stats, KYC review, property verification review, user suspend/reactivate, session revocation, reports, duplicate check, audit log viewer.
+- DB migrations: additive SQLite migrations preserve existing data (`npm --prefix apps/api run migrate` runs automatically on API start).
+
+## Run locally (Windows)
+1. `Copy-Item .env.example .env`
+2. 
+pm run install:all
+3. 
+pm run dev:api (terminal 1)
+4. 
+pm run dev:web (terminal 2)
+5. Open http://localhost:5173
+
+## Tests
+`cd apps/api && npm test`
+
+## Important sandbox notice
+OTP/email/password-reset/KYC are sandbox/demo adapters. No real SMS/email is sent. No real government ID verification is performed. Do not enter real Aadhaar/PAN numbers.
