@@ -52,6 +52,12 @@ Auth: `Authorization: Bearer <accessToken>` for protected endpoints. Refresh tok
 - `POST /notifications/:id/read` (auth)
 - `POST /notifications/read-all` (auth)
 
+## Email (SMTP) configuration
+- Real delivery is enabled when `EMAIL_PROVIDER=smtp` and `SMTP_HOST` is set in `.env` (`SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`, optional `SMTP_REPLY_TO`, `SMTP_CONNECTION_TIMEOUT_MS`, `SMTP_TLS_REJECT_UNAUTHORIZED`).
+- Verify the SMTP connection with `npm run verify-email`.
+- When SMTP delivers, responses contain `delivery.delivered: true`, `provider: "smtp"`, `sandbox: false`, and never include `demo_code` or `demo_token`. Without SMTP, the sandbox/mock adapter is used (demo code shown only when `DEMO_MODE=true`).
+- `NODE_ENV=production` fails safely unless `DEMO_MODE=false` and SMTP is configured.
+
 ## Notes
 - All sensitive actions are server-side authorized; frontend hiding is not relied on.
 - Public property APIs never return pending/rejected/suspended listings.

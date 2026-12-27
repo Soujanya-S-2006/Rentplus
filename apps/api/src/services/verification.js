@@ -8,7 +8,7 @@ import { sendSms } from './sms.js';
 
 const OTP_EXPIRY_MIN = config.otpExpiryMinutes;
 const RESET_EXPIRY_MIN = config.passwordResetMinutes;
-const EMAIL_TOKEN_EXPIRY_MIN = Number(process.env.EMAIL_VERIFY_MINUTES || 60 * 24); // 24h
+const EMAIL_TOKEN_EXPIRY_MIN = config.emailVerifyMinutes;
 
 function nowPlusMinutes(min) { return new Date(Date.now() + min * 60 * 1000).toISOString().replace('T',' ').slice(0,19); }
 function isExpired(ts) { return new Date(String(ts).replace(' ', 'T') + 'Z').getTime() < Date.now(); }
@@ -23,7 +23,7 @@ function maskDest(channel, dest) {
 function ensureEmailProviderReadyForProd() {
   if (!config.isProd) return;
   if (config.demoMode) throw new Error('DEMO_MODE must be false in production');
-  if (config.emailProvider === 'mock') throw new Error('Real email provider must be configured in production');
+  if (!config.smtpConfigured) throw new Error('SMTP must be configured in production (EMAIL_PROVIDER=smtp, SMTP_HOST, SMTP_USER, SMTP_PASS, EMAIL_FROM)');
 }
 function ensureSmsProviderReadyForProd() {
   if (!config.isProd) return;
@@ -57,12 +57,12 @@ export async function createEmailVerification(userId, email) {
     text: `Your RentPlus email verification OTP is ${code}. It expires in ${OTP_EXPIRY_MIN} minutes.\nYou can also verify by opening this link: ${verifyUrl} (expires in ${EMAIL_TOKEN_EXPIRY_MIN} minutes).`,
     html: `<p>Your RentPlus email verification OTP is <b>${code}</b>. It expires in ${OTP_EXPIRY_MIN} minutes.</p><p>Or <a href="${verifyUrl}">verify your email by link</a> (expires in ${EMAIL_TOKEN_EXPIRY_MIN} minutes).</p>`,
   });
-  // Sandbox only: expose OTP/token for local demo when no real delivery.
+  // Sandbox only: expose OTP/token when no real email was delivered.
   if (config.demoMode && !delivery.delivered) {
     delivery.demo_code = code;
     delivery.demo_token = token;
   }
-  delivery.sandbox = !!delivery.sandbox || config.demoMode;
+  delivery.sandbox = delivery.delivered ? false : (!!delivery.sandbox || config.demoMode);
   return { id, expiresAt, otpExpiresAt, delivery, destination_masked: maskDest('email', email) };
 }
 

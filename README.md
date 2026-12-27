@@ -100,3 +100,26 @@ OTP/email/password-reset/KYC are sandbox/demo adapters. No real SMS/email is sen
 - Confirm the 6-digit email OTP via `POST /api/auth/verify/email/confirm` `{email, code}` (or the verification token/link). Unverified accounts get `403` on `/api/auth/login`; successful email OTP verification signs the user in.
 - Resend OTP: `POST /api/auth/verify/email/resend` `{email}` (rate-limited, generic response). In sandbox/mock mode the code is displayed in the UI/API response; in production with SMTP configured (`DEMO_MODE=false`), the OTP is delivered only to the email inbox and never returned by the API.
 - Sandbox demo admin login password: `ubdtcse135` (admin MFA still required).
+
+## SMTP setup (real email OTP delivery)
+Email delivery is configured entirely via environment variables in `.env` (never hardcode credentials in source code):
+```env
+EMAIL_PROVIDER=smtp
+EMAIL_FROM=RentPlus <no-reply@rentplus.local>
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=your-account@gmail.com
+SMTP_PASS=your-16-char-app-password
+SMTP_REPLY_TO=
+SMTP_CONNECTION_TIMEOUT_MS=10000
+SMTP_TLS_REJECT_UNAUTHORIZED=true
+DEMO_MODE=false
+ALLOW_DEMO_SEED=false
+```
+- Port **587** uses STARTTLS (`SMTP_SECURE=false`); port **465** uses implicit TLS (`SMTP_SECURE=true`).
+- For Gmail, create a 16-character **App Password** (Google Account → Security → 2-Step Verification → App passwords); do not use your normal account password.
+- For local testing without an external provider, use a local SMTP catcher (e.g. Mailpit/MailHog on `127.0.0.1:1025`) with `SMTP_USER`/`SMTP_PASS` blank.
+- Test the connection before starting the API: `npm run verify-email`.
+- When SMTP delivers successfully, the API **never** returns `demo_code` or `demo_token` — the 6-digit OTP goes only to the recipient's inbox. If SMTP is unset, the app falls back to the clearly labeled sandbox/mock adapter.
+- Production fails safely: `NODE_ENV=production` requires `DEMO_MODE=false` and a configured SMTP host/from address.

@@ -12,7 +12,8 @@
     "build": "node -e \"console.log('API is plain JavaScript - no build step needed')\"",
     "migrate": "node --disable-warning=ExperimentalWarning src/migrate.js",
     "test": "node --disable-warning=ExperimentalWarning --test",
-    "create-admin": "node --disable-warning=ExperimentalWarning src/scripts/create-admin.js"
+    "create-admin": "node --disable-warning=ExperimentalWarning src/scripts/create-admin.js",
+    "verify-email": "node --disable-warning=ExperimentalWarning src/scripts/verify-email.js"
   },
   "dependencies": {
     "argon2": "^0.44.0",

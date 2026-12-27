@@ -68,6 +68,7 @@ if (process.env.NODE_ENV !== 'test') {
   app.listen(config.port, () => {
     console.log(`RentPlus API running on http://localhost:${config.port}`);
     console.log(`SQLite database: ${config.dbPath}`);
-    console.log(`Sandbox mode: ${config.demoMode ? 'ON (demo OTP/reset codes returned by API; no real Aadhaar/PAN)' : 'OFF'}`);
+    console.log(`Email delivery: ${config.smtpConfigured ? `SMTP ${config.smtpHost}:${config.smtpPort} (from ${config.emailFrom})` : 'sandbox/mock (no real emails sent)'}`);
+    console.log(`Sandbox mode: ${config.demoMode ? 'ON (demo OTP/reset codes returned by API only when no real email/SMS is delivered; no real Aadhaar/PAN)' : 'OFF'}`);
   });
 }

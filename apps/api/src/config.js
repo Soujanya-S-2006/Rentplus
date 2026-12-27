@@ -54,8 +54,9 @@ export const config = {
   passwordResetMinutes: Number(env.PASSWORD_RESET_MINUTES || 30),
   otpExpiryMinutes: Number(env.OTP_EXPIRY_MINUTES || 10),
   otpMaxAttempts: Number(env.OTP_MAX_ATTEMPTS || 5),
+  emailVerifyMinutes: Number(env.EMAIL_VERIFY_MINUTES || 60 * 24),
   // Provider adapters. In production, configure real providers; demo mode is sandbox-only.
-  emailProvider: env.EMAIL_PROVIDER || (isProd ? 'smtp' : 'mock'), // mock | smtp
+  emailProvider: String(env.EMAIL_PROVIDER || (isProd ? 'smtp' : 'mock')).trim().toLowerCase(), // mock | smtp
   smsProvider: env.SMS_PROVIDER || (isProd ? 'twilio' : 'mock'),   // mock | twilio
   otpProvider: env.OTP_PROVIDER || (isProd ? 'twilio' : 'mock'),   // legacy alias
   ekycProvider: env.EKYC_PROVIDER || 'mock',
@@ -64,12 +65,16 @@ export const config = {
   allowDemoSeed: String(env.ALLOW_DEMO_SEED ?? (isProd ? 'false' : 'true')) === 'true',
   maxUploadBytes: Number(env.MAX_UPLOAD_BYTES || 5 * 1024 * 1024),
 
-  // Email (SMTP)
+  // Email (SMTP): EMAIL_PROVIDER=smtp and SMTP_HOST enable real delivery.
   smtpHost: env.SMTP_HOST || '',
   smtpPort: Number(env.SMTP_PORT || 587),
-  smtpSecure: String(env.SMTP_SECURE || 'false') === 'true',
+  smtpSecure: env.SMTP_SECURE !== undefined ? String(env.SMTP_SECURE) === 'true' : Number(env.SMTP_PORT || 587) === 465,
   smtpUser: env.SMTP_USER || '',
   smtpPass: env.SMTP_PASS || '',
+  smtpReplyTo: env.SMTP_REPLY_TO || '',
+  smtpConnectionTimeoutMs: Number(env.SMTP_CONNECTION_TIMEOUT_MS || 10000),
+  smtpTlsRejectUnauthorized: String(env.SMTP_TLS_REJECT_UNAUTHORIZED ?? 'true') !== 'false',
+  smtpDebug: String(env.SMTP_DEBUG || 'false') === 'true' && !isProd,
   emailFrom: env.EMAIL_FROM || 'RentPlus <no-reply@rentplus.local>',
 
   // SMS (Twilio)
@@ -84,6 +89,10 @@ export const config = {
   adminLoginLockMinutes: Number(env.ADMIN_LOGIN_LOCK_MINUTES || 30),
   demoAdminTotpSecret: env.DEMO_ADMIN_TOTP_SECRET || '',
 };
+
+// Real SMTP delivery is active only when EMAIL_PROVIDER=smtp and SMTP_HOST is configured.
+// Otherwise all email flows use the clearly labeled sandbox/mock adapter.
+config.smtpConfigured = config.emailProvider === 'smtp' && !!config.smtpHost;
 
 for (const dir of [config.uploadDir, config.privateUploadDir, config.publicUploadDir, path.dirname(config.dbPath)]) {
   fs.mkdirSync(dir, { recursive: true });
