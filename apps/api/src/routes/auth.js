@@ -40,8 +40,12 @@ r.post('/register', ah(async (req, res) => {
   const user = getUser(id);
   // Email OTP (plus verification link) and mobile OTP are sent at registration.
   // No session is issued until the email OTP is confirmed.
-  const emailVerification = await createEmailVerification(user.id, email).catch((e) => ({ delivery: { provider: config.emailProvider, sandbox: !!config.demoMode, delivered: false, message: e.message } }));
-  const phoneVerification = await createMobileOtp(user.id, phone).catch((e) => ({ delivery: { provider: config.smsProvider, sandbox: !!config.demoMode, delivered: false, message: e.message } }));
+  const emailVerification = await createEmailVerification(user.id, email).catch((e) => ({
+    delivery: { provider: config.emailProvider, sandbox: !!config.demoMode, delivered: false, failed: true, message: e.message || 'Email OTP could not be sent.' },
+  }));
+  const phoneVerification = await createMobileOtp(user.id, phone).catch((e) => ({
+    delivery: { provider: config.smsProvider, sandbox: !!config.demoMode, delivered: false, failed: true, message: e.message || 'Mobile OTP could not be sent.' },
+  }));
   audit(req, { actor: user, action: 'auth.register', targetType: 'user', targetId: user.id, after: { role: user.role, email } });
   res.status(201).json({
     user: publicUser(user),
@@ -282,9 +286,13 @@ r.post('/verify/email/resend', ah(async (req, res) => {
   const user = email && isEmail(email) ? db.prepare('SELECT * FROM users WHERE email = ?').get(email) : null;
   let delivery = { provider: config.emailProvider, sandbox: !!config.demoMode, delivered: false, message: 'If an unverified account exists, a new OTP has been sent to its email.' };
   if (user && user.role !== 'admin' && user.status !== 'suspended' && !user.email_verified_at) {
-    const out = await createEmailVerification(user.id, user.email);
-    delivery = out.delivery;
-    audit(req, { actor: { id: user.id }, action: 'auth.email_otp_resent', targetType: 'user', targetId: user.id });
+    try {
+      const out = await createEmailVerification(user.id, user.email);
+      delivery = out.delivery;
+      audit(req, { actor: { id: user.id }, action: 'auth.email_otp_resent', targetType: 'user', targetId: user.id });
+    } catch (e) {
+      delivery = { provider: config.emailProvider, sandbox: !!config.demoMode, delivered: false, failed: true, message: e.message || 'Email OTP could not be sent.' };
+    }
   }
   res.json({ ok: true, message: 'If an unverified account exists, a new OTP has been sent to its email.', delivery });
 }));

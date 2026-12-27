@@ -58,7 +58,12 @@ export function Login() {
     setBusy(true); setError(null); setOtpMsg(null);
     try {
       const d = await api('/auth/verify/email/resend', { method: 'POST', body: { email: pendingEmail } });
-      setOtpMsg(d.delivery?.demo_code ? `Sandbox OTP: ${d.delivery.demo_code}` : 'A fresh OTP has been sent to your email if the account is unverified.');
+      const dl = d.delivery || {};
+      if (dl.failed) setError(dl.message || 'Email OTP delivery failed. Configure SMTP email credentials and try again.');
+      else if (dl.demo_code) setOtpMsg(`Sandbox OTP: ${dl.demo_code}`);
+      else setOtpMsg(dl.delivered
+        ? `A fresh 6-digit OTP was sent to ${pendingEmail}. Check your inbox and spam folder.`
+        : 'A fresh OTP has been sent to your email if the account is unverified.');
     } catch (err) { setError(err); } finally { setBusy(false); }
   };
 
@@ -104,7 +109,7 @@ export function Login() {
   if (pendingEmail) {
     return <div className="container page auth-page"><div className="card auth-card">
       <h1>Verify your email</h1>
-      <p className="muted small">A 6-digit verification OTP was sent to <b>{pendingEmail}</b>. Enter it below to verify your email and sign in.</p>
+      <p className="muted small">Enter the 6-digit verification OTP sent to <b>{pendingEmail}</b> to verify your email and sign in. Didn't receive it? Use <b>Resend email OTP</b> (and check your spam folder).</p>
       <ErrorBox error={error} />
       {otpMsg && <div className="alert alert-warn small">{otpMsg}</div>}
       <form onSubmit={confirmEmailOtp} className="form">
@@ -201,7 +206,12 @@ export function Register({ fixedRole = 'tenant' }) {
     setBusy(true); setError(null); setOtpMsg(null);
     try {
       const d = await api('/auth/verify/email/resend', { method: 'POST', body: { email: form.email } });
-      setOtpMsg(d.delivery?.demo_code ? `Sandbox email OTP: ${d.delivery.demo_code}` : 'A fresh OTP has been sent to your email.');
+      const dl = d.delivery || {};
+      if (dl.failed) setError(dl.message || 'Email OTP delivery failed. Configure SMTP email credentials and try again.');
+      else if (dl.demo_code) setOtpMsg(`Sandbox email OTP: ${dl.demo_code}`);
+      else setOtpMsg(dl.delivered
+        ? `A fresh 6-digit OTP was sent to ${form.email}. Check your inbox and spam folder.`
+        : 'A fresh OTP has been sent to your email.');
     } catch (err) { setError(err); } finally { setBusy(false); }
   };
 
@@ -224,14 +234,22 @@ export function Register({ fixedRole = 'tenant' }) {
       <div className="container page auth-page">
         <div className="card auth-card">
           <h1>Verify your email to continue</h1>
-          <p>Your {role} account is created. A 6-digit OTP has been sent to <b>{form.email}</b>. Verify it now before signing in.</p>
+          <p>Your {role} account is created. Verify the 6-digit email OTP before signing in.</p>
           <ErrorBox error={error} />
           {otpMsg && <div className="alert alert-success small">{otpMsg}</div>}
-          <div className="alert alert-warn small">Sandbox mode: no real SMS/email is sent.
-            {result.verification?.email?.demo_code ? <> Demo email OTP: <b>{result.verification.email.demo_code}</b></> : null}
-            {result.verification?.email?.demo_token ? <> Demo email link token: <code style={{wordBreak:'break-all'}}>{result.verification.email.demo_token}</code></> : null}
-            {result.verification?.mobile?.demo_code ? <> Demo mobile OTP: <b>{result.verification.mobile.demo_code}</b></> : null}
-          </div>
+          {(() => {
+            const dl = result.verification?.email || {};
+            if (dl.delivered) {
+              return <div className="alert alert-success small">A 6-digit OTP has been sent to <b>{form.email}</b>. Check your inbox and spam folder.</div>;
+            }
+            if (dl.failed || !dl.demo_code) {
+              return <div className="alert alert-error small">Email OTP could not be sent: {dl.message || 'SMTP email credentials are not configured.'} Fix your email settings and click <b>Resend email OTP</b>.</div>;
+            }
+            return <div className="alert alert-warn small">Sandbox mode: no real SMS/email is sent. Demo email OTP: <b>{dl.demo_code}</b>
+              {dl.demo_token ? <> Demo email link token: <code style={{wordBreak:'break-all'}}>{dl.demo_token}</code></> : null}
+              {result.verification?.mobile?.demo_code ? <> Demo mobile OTP: <b>{result.verification.mobile.demo_code}</b></> : null}
+            </div>;
+          })()}
           <form onSubmit={confirmOtp} className="form">
             <label>6-digit email OTP<input value={otp} onChange={e=>setOtp(e.target.value)} inputMode="numeric" placeholder="123456" required autoFocus /></label>
             <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Verifying?' : 'Verify OTP & sign in'}</button>
@@ -308,7 +326,10 @@ export function VerifyContact() {
         ? await api('/auth/verify/email/resend', { method:'POST', body:{ email: destination } })
         : await api('/auth/verify/request', { method:'POST', body:{ channel, destination: destination||undefined } });
       setDelivery(d.delivery);
-      setMsg(channel === 'email' ? `Email OTP requested for ${destination}.` : `Verification requested for ${d.destination_masked || destination}.`);
+      if (d.delivery?.failed) setError(d.delivery.message || 'OTP delivery failed. Check your provider credentials.');
+      else setMsg(channel === 'email'
+        ? (d.delivery?.delivered ? `6-digit OTP sent to ${destination}. Check your inbox and spam folder.` : `Email OTP requested for ${destination}.`)
+        : `Verification requested for ${d.destination_masked || destination}.`);
     } catch(err){ setError(err); } };
   const confirm = async (e) => { e.preventDefault(); setError(null); try {
       let d;
@@ -320,7 +341,7 @@ export function VerifyContact() {
       if (d.accessToken) { saveSession(d); nav(landingFor(d.user), { replace: true }); return; }
       setMsg('Verification confirmed. You can now sign in.');
     } catch(err){ setError(err); } };
-  return <div className="container page auth-page"><div className="card auth-card"><h1>Verify contact</h1><p className="muted small">Email uses a 6-digit OTP sent to your inbox (or a verification link/token). Mobile uses a 6-digit OTP. In sandbox mode codes/tokens are shown by the API (no real SMS/email sent).</p><ErrorBox error={error} />{msg && <div className="alert alert-success">{msg}</div>}
+  return <div className="container page auth-page"><div className="card auth-card"><h1>Verify contact</h1><p className="muted small">Email and mobile use a 6-digit OTP (email also supports a verification link/token). With SMTP configured the OTP goes to your inbox; in sandbox mode no real email/SMS is sent and the code is shown here.</p><ErrorBox error={error} />{msg && <div className="alert alert-success">{msg}</div>}
     <div className="form">
       <label>Channel<select value={channel} onChange={e=>setChannel(e.target.value)}><option value="email">Email</option><option value="mobile">Mobile</option></select></label>
       <label>Destination<input value={destination} onChange={e=>setDestination(e.target.value)} required placeholder={channel==='email'?'you@example.com':'+91...'} /></label>

@@ -93,6 +93,21 @@ export const config = {
 // Real SMTP delivery is active only when EMAIL_PROVIDER=smtp and SMTP_HOST is configured.
 // Otherwise all email flows use the clearly labeled sandbox/mock adapter.
 config.smtpConfigured = config.emailProvider === 'smtp' && !!config.smtpHost;
+config.smtpIsLocal = ['127.0.0.1', 'localhost', '::1'].includes(config.smtpHost);
+
+// Credentials are required for any non-local SMTP relay (e.g. Gmail). Local catchers
+// (Mailpit/MailHog on 127.0.0.1) may run without authentication for development.
+const smtpMissing = [];
+if (config.smtpConfigured && !config.smtpIsLocal) {
+  if (!config.smtpUser) smtpMissing.push('SMTP_USER');
+  if (!config.smtpPass) smtpMissing.push('SMTP_PASS');
+  if (!config.emailFrom || !config.emailFrom.includes('@') || config.emailFrom.endsWith('@rentplus.local')) {
+    smtpMissing.push('EMAIL_FROM (a real sender address)');
+  }
+}
+config.smtpCredentialError = smtpMissing.length
+  ? `SMTP requires email credentials: ${smtpMissing.join(', ')}. For Gmail use SMTP_HOST=smtp.gmail.com, SMTP_PORT=587, SMTP_SECURE=false, SMTP_USER=<your gmail>, SMTP_PASS=<16-char App Password>, EMAIL_FROM=<your gmail>.`
+  : '';
 
 for (const dir of [config.uploadDir, config.privateUploadDir, config.publicUploadDir, path.dirname(config.dbPath)]) {
   fs.mkdirSync(dir, { recursive: true });

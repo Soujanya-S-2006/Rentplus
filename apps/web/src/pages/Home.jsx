@@ -16,16 +16,11 @@ export default function Home() {
   const [params, setParams] = useSearchParams();
   const [items, setItems] = useState(null);
   const [error, setError] = useState(null);
-  const [q, setQ] = useState(params.get('q') || '');
+  const urlQ = params.get('q') || '';
+  const [q, setQ] = useState(urlQ);
 
   const type = params.get('type') || '';
   const isShared = type === 'pg' || type === 'hostel';
-
-  useEffect(() => {
-    setItems(null);
-    setError(null);
-    api(`/properties?${params.toString()}`).then((d) => setItems(d.items)).catch(setError);
-  }, [params]);
 
   const setParam = (k, v) => {
     const next = new URLSearchParams(params);
@@ -34,6 +29,29 @@ export default function Home() {
     setParams(next, { replace: true });
   };
 
+  // Keep the input in sync with URL changes (Clear filters, back/forward, shared links).
+  useEffect(() => { setQ(urlQ); }, [urlQ]);
+
+  // Live search: debounce typing into the URL so results update without a page reload.
+  useEffect(() => {
+    const trimmed = q.trim();
+    if (trimmed === urlQ) return undefined;
+    const t = setTimeout(() => setParam('q', trimmed), 350);
+    return () => clearTimeout(t);
+  }, [q, urlQ]);
+
+  useEffect(() => {
+    let alive = true;
+    setItems(null);
+    setError(null);
+    api(`/properties?${params.toString()}`)
+      .then((d) => { if (alive) setItems(d.items || []); })
+      .catch((e) => { if (alive) setError(e); });
+    return () => { alive = false; };
+  }, [params]);
+
+  const clearAll = () => { setQ(''); setParams({}, { replace: true }); };
+
   return (
     <>
       <section className="hero">
@@ -41,8 +59,9 @@ export default function Home() {
           <h1>Rent directly from verified owners.</h1>
           <p>No brokers. Every listing shows a Trust Score, a fair-rent check and recently confirmed availability.</p>
           <form className="search" onSubmit={(e) => { e.preventDefault(); setParam('q', q.trim()); }}>
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a locality, e.g. Indiranagar, HSR Layout, Whitefield" aria-label="Search" />
-            <button className="btn btn-primary">Search</button>
+            <div className="grow"><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search locality, city, property type or amenity (e.g. Indiranagar, apartment, gym)" aria-label="Search listings" /></div>
+            {q && <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setQ(''); setParam('q', ''); }} aria-label="Clear search">✕</button>}
+            <button type="submit" className="btn btn-primary">Search</button>
           </form>
         </div>
       </section>
@@ -93,9 +112,13 @@ export default function Home() {
             <option value="rent_desc">Rent: high to low</option>
           </select>
           {[...params.keys()].length > 0 && (
-            <button className="btn btn-ghost btn-sm" onClick={() => { setQ(''); setParams({}, { replace: true }); }}>Clear filters</button>
+            <button className="btn btn-ghost btn-sm" onClick={clearAll}>Clear filters</button>
           )}
         </div>
+
+        {urlQ && (
+          <p className="small muted">Showing results for <b>“{urlQ}”</b> <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setQ(''); setParam('q', ''); }} aria-label="Remove search query">Clear search</button></p>
+        )}
 
         <ErrorBox error={error} />
         {!items && !error && <Spinner label="Finding homes…" />}
@@ -103,7 +126,10 @@ export default function Home() {
           <>
             <p className="muted small results-count">{items.length} listing{items.length === 1 ? '' : 's'} found</p>
             {items.length === 0 ? (
-              <Empty title="No listings match">Try a different locality or remove some filters.</Empty>
+              <Empty title={urlQ ? `No listings match “${urlQ}”` : 'No listings match'}>
+                Try a different locality, property type or amenity, or remove some filters.{' '}
+                {[...params.keys()].length > 0 && <button className="btn btn-ghost btn-sm" onClick={clearAll}>Clear filters</button>}
+              </Empty>
             ) : (
               <div className="grid">{items.map((p) => <PropertyCard key={p.id} p={p} />)}</div>
             )}

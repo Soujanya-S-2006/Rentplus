@@ -28,10 +28,15 @@ export function getEmailTransport() {
   return transporter;
 }
 
-export async function verifySmtpConnection() {
+export function assertSmtpCredentials() {
   if (!config.smtpConfigured) {
     throw new Error('SMTP is not configured. Set EMAIL_PROVIDER=smtp and SMTP_HOST (plus SMTP_PORT/SMTP_USER/SMTP_PASS/EMAIL_FROM).');
   }
+  if (config.smtpCredentialError) throw new Error(config.smtpCredentialError);
+}
+
+export async function verifySmtpConnection() {
+  assertSmtpCredentials();
   const t = getEmailTransport();
   await t.verify();
   return { ok: true, host: config.smtpHost, port: config.smtpPort, secure: config.smtpSecure, user: config.smtpUser || '(no auth)' };
@@ -42,6 +47,7 @@ export async function sendEmail({ to, subject, text, html, replyTo }) {
   if (!config.smtpConfigured) {
     return { delivered: false, provider: 'mock', sandbox: true, message: 'Sandbox email adapter: no real email sent.' };
   }
+  assertSmtpCredentials();
   const t = getEmailTransport();
   await t.sendMail({
     from: config.emailFrom,

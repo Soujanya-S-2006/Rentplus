@@ -105,7 +105,7 @@ OTP/email/password-reset/KYC are sandbox/demo adapters. No real SMS/email is sen
 Email delivery is configured entirely via environment variables in `.env` (never hardcode credentials in source code):
 ```env
 EMAIL_PROVIDER=smtp
-EMAIL_FROM=RentPlus <no-reply@rentplus.local>
+EMAIL_FROM=RentPlus <your-account@gmail.com>
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_SECURE=false
@@ -122,4 +122,11 @@ ALLOW_DEMO_SEED=false
 - For local testing without an external provider, use a local SMTP catcher (e.g. Mailpit/MailHog on `127.0.0.1:1025`) with `SMTP_USER`/`SMTP_PASS` blank.
 - Test the connection before starting the API: `npm run verify-email`.
 - When SMTP delivers successfully, the API **never** returns `demo_code` or `demo_token` — the 6-digit OTP goes only to the recipient's inbox. If SMTP is unset, the app falls back to the clearly labeled sandbox/mock adapter.
-- Production fails safely: `NODE_ENV=production` requires `DEMO_MODE=false` and a configured SMTP host/from address.
+- **Email credentials are required** for any non-local SMTP host: `SMTP_USER`, `SMTP_PASS`, and a real `EMAIL_FROM` address. If they are missing, `npm run verify-email` and the OTP endpoints report the exact missing variables (and `NODE_ENV=production` fails at startup) instead of silently falling back to sandbox mode with no OTP. Local catchers on `127.0.0.1`/`localhost` may omit auth.
+- If delivery fails (bad App Password, blocked port, missing credentials), registration still creates the account but reports `verification.email.failed: true` with a clear error, and the UI shows a **Resend email OTP** action.
+- Production fails safely: `NODE_ENV=production` requires `DEMO_MODE=false` and configured SMTP credentials.
+
+## Listing search
+- The home search and filters query `GET /api/properties?q=...` (debounced as you type, or press **Search**).
+- `q` matches title, locality, address, description, city, property type, sharing type and amenities; multi-word queries match in any order, and LIKE wildcards are escaped.
+- Combine with category tabs, budget, BHK/gender, furnishing and sort; **Clear filters** resets everything. Only approved, active listings are returned.

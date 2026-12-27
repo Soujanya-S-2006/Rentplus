@@ -54,9 +54,14 @@ Auth: `Authorization: Bearer <accessToken>` for protected endpoints. Refresh tok
 
 ## Email (SMTP) configuration
 - Real delivery is enabled when `EMAIL_PROVIDER=smtp` and `SMTP_HOST` is set in `.env` (`SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`, optional `SMTP_REPLY_TO`, `SMTP_CONNECTION_TIMEOUT_MS`, `SMTP_TLS_REJECT_UNAUTHORIZED`).
+- **Credentials are required** for non-local SMTP hosts: `SMTP_USER`, `SMTP_PASS` (Gmail App Password) and a real `EMAIL_FROM`. Missing credentials produce `delivery.failed: true` with an explanatory `message` on verification/resend endpoints and fail `npm run verify-email`; production exits at startup. Local catchers on `127.0.0.1`/`localhost` may omit auth.
 - Verify the SMTP connection with `npm run verify-email`.
 - When SMTP delivers, responses contain `delivery.delivered: true`, `provider: "smtp"`, `sandbox: false`, and never include `demo_code` or `demo_token`. Without SMTP, the sandbox/mock adapter is used (demo code shown only when `DEMO_MODE=true`).
 - `NODE_ENV=production` fails safely unless `DEMO_MODE=false` and SMTP is configured.
+
+## Listing search
+- `GET /api/properties?q=...&type=...&min=...&max=...&bhk=...&furnishing=...&gender=...&sort=...` returns approved, active listings (`{items, total, query}`).
+- `q` matches title, locality, address, description, city, property type, sharing type and amenities; whitespace-separated tokens may appear in any order and LIKE wildcards are escaped. Invalid numeric filters are ignored.
 
 ## Notes
 - All sensitive actions are server-side authorized; frontend hiding is not relied on.

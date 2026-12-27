@@ -65,9 +65,17 @@ app.use((err, _req, res, _next) => {
 export { app };
 
 if (process.env.NODE_ENV !== 'test') {
+  if (config.isProd && config.smtpCredentialError) {
+    console.error(`[startup] ${config.smtpCredentialError}`);
+    process.exit(1);
+  }
   app.listen(config.port, () => {
     console.log(`RentPlus API running on http://localhost:${config.port}`);
     console.log(`SQLite database: ${config.dbPath}`);
+    if (config.smtpCredentialError) {
+      console.warn(`[email] SMTP credentials missing: ${config.smtpCredentialError}`);
+      console.warn('[email] Run `npm run verify-email` after configuring credentials.');
+    }
     console.log(`Email delivery: ${config.smtpConfigured ? `SMTP ${config.smtpHost}:${config.smtpPort} (from ${config.emailFrom})` : 'sandbox/mock (no real emails sent)'}`);
     console.log(`Sandbox mode: ${config.demoMode ? 'ON (demo OTP/reset codes returned by API only when no real email/SMS is delivered; no real Aadhaar/PAN)' : 'OFF'}`);
   });

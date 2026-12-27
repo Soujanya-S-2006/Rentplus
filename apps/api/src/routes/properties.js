@@ -42,11 +42,24 @@ r.get('/', optionalAuth, (req, res) => {
   const { q, type, min, max, bhk, furnishing, gender, sort } = req.query;
   const where = ["status = 'active'", "verification_status = 'APPROVED'"];
   const params = {};
-  if (q) { where.push('(title LIKE @q OR locality LIKE @q OR address LIKE @q OR description LIKE @q)'); params.q = `%${String(q).slice(0, 100)}%`; }
+  const query = String(q || '').trim().slice(0, 100);
+  if (query) {
+    // Search all user-visible listing text; multi-word queries match in any order.
+    const fields = "COALESCE(title,'') || ' ' || COALESCE(locality,'') || ' ' || COALESCE(address,'') || ' ' || COALESCE(description,'') || ' ' || COALESCE(city,'') || ' ' || COALESCE(property_type,'') || ' ' || COALESCE(sharing_type,'') || ' ' || COALESCE(amenities,'')";
+    const escapeLike = (s) => s.replace(/[\\%_]/g, '\\$&');
+    const tokens = escapeLike(query).split(/\s+/).filter(Boolean).slice(0, 8);
+    tokens.forEach((tok, i) => {
+      const key = `q${i}`;
+      where.push(`(${fields}) LIKE @${key} ESCAPE '\\'`);
+      params[key] = `%${tok}%`;
+    });
+  }
   if (type) { const types = String(type).split(',').filter((t) => TYPES.includes(t)); if (types.length) where.push(`property_type IN (${types.map((t) => `'${t}'`).join(',')})`); }
-  if (min) { where.push('rent >= @min'); params.min = Number(min); }
-  if (max) { where.push('rent <= @max'); params.max = Number(max); }
-  if (bhk) { if (Number(bhk) >= 4) where.push('bhk >= 4'); else { where.push('bhk = @bhk'); params.bhk = Number(bhk); } }
+  const num = (v) => { if (v === undefined || String(v).trim() === '') return null; const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : null; };
+  const minVal = num(min); const maxVal = num(max); const bhkVal = num(bhk);
+  if (minVal !== null) { where.push('rent >= @min'); params.min = minVal; }
+  if (maxVal !== null) { where.push('rent <= @max'); params.max = maxVal; }
+  if (bhkVal !== null) { if (bhkVal >= 4) where.push('bhk >= 4'); else { where.push('bhk = @bhk'); params.bhk = bhkVal; } }
   if (furnishing && FURNISHING.includes(furnishing)) { where.push('furnishing = @furnishing'); params.furnishing = furnishing; }
   if (gender && ['male', 'female'].includes(gender)) { where.push("(gender_pref = @gender OR gender_pref = 'any')"); params.gender = gender; }
   const rows = db.prepare(`SELECT * FROM properties WHERE ${where.join(' AND ')} ORDER BY created_at DESC`).all(params);
@@ -55,7 +68,7 @@ r.get('/', optionalAuth, (req, res) => {
   else if (sort === 'rent_desc') items.sort((a, b) => b.rent - a.rent);
   else if (sort === 'trust') items.sort((a, b) => b.trust.score - a.trust.score);
   else if (sort === 'rating') items.sort((a, b) => b.rating.average - a.rating.average);
-  res.json({ items, total: items.length });
+  res.json({ items, total: items.length, query });
 });
 
 r.post('/estimate', ah(async (req, res) => { res.json(await predictRent(propertyToRentRequest(req.body || {}))); }));

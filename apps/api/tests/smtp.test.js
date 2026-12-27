@@ -15,7 +15,7 @@ process.env.DEMO_MODE = 'true';
 process.env.ALLOW_DEMO_SEED = 'false';
 
 const { config } = await import('../src/config.js');
-const { resetEmailTransporter, verifySmtpConnection } = await import('../src/services/email.js');
+const { resetEmailTransporter, verifySmtpConnection, assertSmtpCredentials, sendEmail } = await import('../src/services/email.js');
 
 // Minimal in-process SMTP server for testing real Nodemailer delivery without external credentials.
 function startSmtpServer() {
@@ -137,4 +137,27 @@ test('SMTP delivers email OTP and API never exposes the OTP or token', async (t)
     body: JSON.stringify({ email, password: 'Pass12345' }),
   });
   assert.equal(login.status, 200);
+});
+
+test('remote SMTP requires email credentials and fails clearly without them', async () => {
+  config.emailProvider = 'smtp';
+  config.smtpHost = 'smtp.gmail.com';
+  config.smtpPort = 587;
+  config.smtpSecure = false;
+  config.smtpUser = '';
+  config.smtpPass = '';
+  config.emailFrom = 'RentPlus <no-reply@rentplus.local>';
+  config.smtpConfigured = true;
+  config.smtpIsLocal = false;
+  config.smtpCredentialError = 'SMTP requires email credentials: SMTP_USER, SMTP_PASS, EMAIL_FROM (a real sender address).';
+  resetEmailTransporter();
+
+  await assert.rejects(() => verifySmtpConnection(), /SMTP requires email credentials/);
+  await assert.rejects(() => sendEmail({ to: 'user@example.com', subject: 'Test', text: 'Test' }), /SMTP requires email credentials/);
+
+  config.smtpUser = 'sender@gmail.com';
+  config.smtpPass = 'app-password';
+  config.emailFrom = 'RentPlus <sender@gmail.com>';
+  config.smtpCredentialError = '';
+  assert.doesNotThrow(() => assertSmtpCredentials());
 });
