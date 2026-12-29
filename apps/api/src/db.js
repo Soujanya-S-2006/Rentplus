@@ -470,16 +470,16 @@ export function migrate() {
   upgradeDemoPhotos();
 }
 
-// Upgrade older seeded listings that still point at external placeholder images
-// to the bundled local demo pictures so everything works offline on localhost.
+// Upgrade older seeded listings that still point at external placeholders or
+// earlier vector illustrations to the bundled real demo photographs.
 export function upgradeDemoPhotos() {
   const cats = { house: 'house', villa: 'villa', apartment: 'apartment', studio: 'studio', pg: 'pg', hostel: 'hostel', lease: 'lease' };
-  const rows = db.prepare("SELECT id, title, description, property_type, photos FROM properties WHERE photos LIKE '%picsum.photos/seed/rentplus-%'").all();
+  const rows = db.prepare("SELECT id, title, description, property_type, photos FROM properties WHERE photos LIKE '%picsum.photos/seed/rentplus-%' OR photos GLOB '*\"/demo/*.svg\"*'").all();
   for (const row of rows) {
     let n = 4;
     try { n = Math.max(1, Math.min(4, JSON.parse(row.photos || '[]').length || 4)); } catch { /* keep default */ }
     const cat = /co-?living/i.test(`${row.title || ''} ${row.description || ''}`) ? 'coliving' : (cats[row.property_type] || 'house');
-    const photos = JSON.stringify(Array.from({ length: n }, (_, i) => `/demo/${cat}-${i + 1}.svg`));
+    const photos = JSON.stringify(Array.from({ length: n }, (_, i) => `/demo/real/${cat}-${i + 1}.jpg`));
     db.prepare('UPDATE properties SET photos = ? WHERE id = ?').run(photos, row.id);
   }
   return rows.length;

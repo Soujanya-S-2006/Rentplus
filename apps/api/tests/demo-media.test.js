@@ -28,7 +28,7 @@ const fetchJson = async (qs) => {
   return r.json();
 };
 
-const demoDir = path.resolve('../web/public/demo');
+const demoDir = path.resolve('../web/public/demo/real');
 
 test('every seeded listing has bundled, category-specific demo pictures', async () => {
   const { items } = await fetchJson('');
@@ -43,28 +43,37 @@ test('every seeded listing has bundled, category-specific demo pictures', async 
     const cat = /co-?living/i.test(`${p.title} ${p.description}`) ? 'coliving' : (expected[p.property_type] || 'house');
     seen.add(cat);
     p.photos.forEach((src, i) => {
-      assert.equal(src, `/demo/${cat}-${i + 1}.svg`, `${p.title} photo ${i + 1}`);
-      const file = path.join(demoDir, `${cat}-${i + 1}.svg`);
+      assert.equal(src, `/demo/real/${cat}-${i + 1}.jpg`, `${p.title} photo ${i + 1}`);
+      const file = path.join(demoDir, `${cat}-${i + 1}.jpg`);
       assert.equal(fs.existsSync(file), true, `missing demo picture ${file}`);
-      const svg = fs.readFileSync(file, 'utf8');
-      assert.ok(svg.startsWith('<svg') && svg.endsWith('</svg>'));
+      const jpg = fs.readFileSync(file);
+      assert.equal(jpg[0], 0xff, `${file} is not a JPEG`);
+      assert.equal(jpg[1], 0xd8, `${file} is not a JPEG`);
+      assert.ok(jpg.length > 20000, `${file} is too small to be a real photograph`);
     });
   }
   for (const cat of ['house', 'apartment', 'pg', 'hostel', 'coliving', 'lease', 'villa', 'studio']) {
     assert.equal(seen.has(cat), true, `no approved listing uses the ${cat} demo picture set`);
   }
   const coliving = items.find((p) => /co-living/i.test(p.title));
-  assert.equal(coliving?.photos[0], '/demo/coliving-1.svg');
+  assert.equal(coliving?.photos[0], '/demo/real/coliving-1.jpg');
 });
 
-test('upgradeDemoPhotos migrates legacy external placeholder URLs to local pictures', () => {
-  const row = db.prepare("SELECT id, photos FROM properties WHERE photos LIKE '%/demo/%' LIMIT 1").get();
+test('upgradeDemoPhotos migrates legacy placeholder URLs and SVG illustrations to real photos', () => {
+  const row = db.prepare("SELECT id, property_type, title, description FROM properties LIMIT 1").get();
   assert.ok(row);
   db.prepare('UPDATE properties SET photos = ? WHERE id = ?')
     .run(JSON.stringify(['https://picsum.photos/seed/rentplus-indira-2bhk-1/960/640']), row.id);
   assert.equal(upgradeDemoPhotos(), 1);
   const after = JSON.parse(db.prepare('SELECT photos FROM properties WHERE id = ?').get(row.id).photos);
-  assert.equal(after[0].startsWith('/demo/'), true);
+  assert.ok(after[0].startsWith('/demo/real/') && after[0].endsWith('.jpg'));
+  // Earlier vector demo illustrations are upgraded too.
+  db.prepare('UPDATE properties SET photos = ? WHERE id = ?')
+    .run(JSON.stringify(['/demo/house-1.svg', '/demo/house-2.svg']), row.id);
+  assert.equal(upgradeDemoPhotos(), 1);
+  const upgraded = JSON.parse(db.prepare('SELECT photos FROM properties WHERE id = ?').get(row.id).photos);
+  assert.equal(upgraded.length, 2);
+  assert.ok(upgraded.every((s) => s.startsWith('/demo/real/') && s.endsWith('.jpg')));
 });
 
 test('search panel covers all categories including houses, apartments, PGs, hostels, co-living and lease', async () => {
@@ -78,7 +87,7 @@ test('search panel covers all categories including houses, apartments, PGs, host
   ]) {
     const d = await fetchJson(`q=${encodeURIComponent(q)}${type ? `&type=${type}` : ''}`);
     assert.ok(d.items.length > 0, `search "${q}" (${type}) returned no results`);
-    assert.ok(d.items.every((p) => p.photos[0].startsWith('/demo/')));
+    assert.ok(d.items.every((p) => p.photos[0].startsWith('/demo/real/') && p.photos[0].endsWith('.jpg')));
   }
   const all = await fetchJson('');
   const byQuery = await fetchJson('q=Indiranagar&sort=rent_asc');

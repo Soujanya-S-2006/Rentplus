@@ -5,16 +5,16 @@ import { encryptTotpSecret, generateTotpSecret } from './services/totp.js';
 import { generateRecoveryCodes } from './services/adminSecurity.js';
 import { config } from './config.js';
 
-// Offline-friendly local demo pictures (generated into apps/web/public/demo).
-// Every property category gets 4 curated sample views: exterior, living/common,
-// rooms and amenities — no external image host required on localhost.
+// Bundled real home photographs (apps/web/public/demo/real), middle-class homes
+// for every category: houses, villas, apartments, studios, PGs, hostels,
+// co-living and lease. Served locally so galleries work offline on localhost.
 const DEMO_CATEGORY = {
   house: 'house', villa: 'villa', apartment: 'apartment', studio: 'studio',
   pg: 'pg', hostel: 'hostel', lease: 'lease',
 };
 const photoSet = (p, n = 4) => {
   const cat = /co-?living/i.test(p.title || p.description || '') ? 'coliving' : (DEMO_CATEGORY[p.property_type] || 'house');
-  return Array.from({ length: n }, (_, i) => `/demo/${cat}-${i + 1}.svg`);
+  return Array.from({ length: n }, (_, i) => `/demo/real/${cat}-${i + 1}.jpg`);
 };
 const daysAgo = (d) => new Date(Date.now() - d * 864e5).toISOString().replace('T', ' ').slice(0, 19);
 
