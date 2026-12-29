@@ -294,6 +294,13 @@ legend { font-weight: 700; font-size: 1.05rem; margin-bottom: 10px; padding: 0; 
 .table th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: #fafaf9; }
 .table tr:last-child td { border-bottom: none; }
 
+/* in-portal video call */
+.video-call-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.video-tile { position: relative; background: #0f172a; border-radius: var(--radius); overflow: hidden; aspect-ratio: 4 / 3; border: 1px solid var(--line); }
+.video-tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.video-label { position: absolute; left: 10px; bottom: 10px; padding: 4px 10px; border-radius: 999px; background: rgba(15, 23, 42, 0.78); color: #fff; font-size: 0.78rem; }
+.mt-0 { margin-top: 0; }
+
 .footer { border-top: 1px solid var(--line); padding: 20px 0; color: var(--muted); font-size: 0.85rem; background: #fff; }
 
 /* responsive */

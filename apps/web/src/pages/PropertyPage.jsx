@@ -183,7 +183,7 @@ function MapSection({ p }) {
 function OwnerCard({ p, isOwner }) {
   const { user } = useAuth();
   const nav = useNavigate();
-  const [text, setText] = useState(`Hi ${p.owner?.name?.split(' ')[0] || ''}, is this still available?`);
+  const [text, setText] = useState('Hi, is this still available?');
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -197,22 +197,33 @@ function OwnerCard({ p, isOwner }) {
     } catch (err) { setError(err); setBusy(false); }
   };
 
+  const startCall = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const c = await api('/chat/conversations', { method: 'POST', body: { property_id: p.id, text: '' } });
+      const room = await api('/calls', { method: 'POST', body: { conversation_id: c.id } });
+      nav(`/call/${room.id}`);
+    } catch (err) { setError(err); setBusy(false); }
+  };
+
   return (
     <div className="card side-card">
       <div className="row gap-sm">
-        <span className="avatar lg">{p.owner?.name?.[0] || '?'}</span>
+        <span className="avatar lg">O</span>
         <div>
-          <strong>{p.owner?.name}</strong>
-          <div className="small muted">Owner · member since {new Date((p.owner?.member_since || '').replace(' ', 'T') + 'Z').getFullYear() || '—'}</div>
+          <strong>{p.owner?.kyc_status === 'verified' ? 'Verified owner' : 'Property owner'}</strong>
+          <div className="small muted">Member since {new Date((p.owner?.member_since || '').replace(' ', 'T') + 'Z').getFullYear() || '—'}</div>
         </div>
       </div>
       <div className="mt-sm"><VerifiedBadge status={p.owner?.kyc_status} /></div>
       {isOwner ? null : user ? (
         <form onSubmit={send} className="form mt">
           <ErrorBox error={error} />
-          {p.owner?.phone && <div className="small">📞 <a href={`tel:${p.owner.phone.replace(/\s/g, '')}`}>{p.owner.phone}</a></div>}
           <textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} aria-label="Message to owner" required />
           <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Sending…' : 'Message owner'}</button>
+          <button type="button" className="btn btn-outline btn-block mt-sm" disabled={busy} onClick={startCall}>Video call (in portal)</button>
+          <p className="tiny muted center">For your privacy, phone numbers and emails are never shared. Communicate only through RentPlus.</p>
         </form>
       ) : (
         <Link to="/login" state={{ from: `/property/${p.id}` }} className="btn btn-primary btn-block mt">Sign in to contact owner</Link>
@@ -430,13 +441,15 @@ function Comments({ p }) {
   return (
     <section className="section">
       <h2>Questions & answers</h2>
-      <p className="muted small">Ask publicly — the owner and other tenants can answer.</p>
+      <p className="muted small">Ask the property owner a question publicly — only the owner can answer.</p>
       <ErrorBox error={error} />
-      {user ? (
+      {user && user.id !== p.owner_id ? (
         <form className="row gap-sm" onSubmit={async (e) => { e.preventDefault(); if (text.trim() && (await post({ text }))) setText(''); }}>
           <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask a question about this place" aria-label="Your question" />
           <button className="btn btn-primary">Ask</button>
         </form>
+      ) : user ? (
+        <p className="small muted">Only tenants can ask questions here. Answer the questions above as the property owner.</p>
       ) : (
         <p className="small"><Link to="/login" state={{ from: `/property/${p.id}` }}>Sign in</Link> to ask a question.</p>
       )}
@@ -446,14 +459,15 @@ function Comments({ p }) {
             <Line c={c} />
             <div className="replies">
               {c.replies.map((r) => <Line key={r.id} c={r} />)}
-              {user && (replyTo === c.id ? (
+              {user && user.id === p.owner_id && (replyTo === c.id ? (
                 <form className="row gap-sm" onSubmit={async (e) => { e.preventDefault(); if (replyText.trim() && (await post({ text: replyText, parent_id: c.id }))) { setReplyText(''); setReplyTo(null); } }}>
-                  <input className="grow" autoFocus value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder="Write an answer" />
-                  <button className="btn btn-primary btn-sm">Reply</button>
+                  <input className="grow" autoFocus value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder="Write your answer" />
+                  <button className="btn btn-primary btn-sm">Answer</button>
                 </form>
               ) : (
                 <button className="link-btn small" onClick={() => { setReplyTo(c.id); setReplyText(''); }}>Answer</button>
               ))}
+              {user && user.id !== p.owner_id && c.replies.length === 0 && <span className="tiny muted">Awaiting the owner&apos;s answer</span>}
             </div>
           </li>
         ))}

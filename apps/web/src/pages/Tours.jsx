@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { Empty, ErrorBox, Spinner } from '../components/ui.jsx';
@@ -9,10 +9,18 @@ const STATUS = { pending: 'badge-amber', confirmed: 'badge-green', declined: 'ba
 
 export default function Tours() {
   const { user } = useAuth();
+  const nav = useNavigate();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const load = useCallback(() => api('/tours').then(setData).catch(setError), []);
   useEffect(() => { load(); }, [load]);
+
+  const joinVideoCall = async (tourId) => {
+    try {
+      const room = await api('/calls', { method: 'POST', body: { tour_id: tourId } });
+      nav(`/call/${room.id}`);
+    } catch (e) { setError(e); }
+  };
 
   const update = async (id, status) => {
     try { await api(`/tours/${id}`, { method: 'PATCH', body: { status } }); load(); } catch (e) { setError(e); }
@@ -36,7 +44,7 @@ export default function Tours() {
                       <div className="grow">
                         <Link to={`/property/${t.property_id}`}><strong>{t.property_title}</strong></Link>
                         <div className="small">{t.mode === 'video' ? '🎥 Video call' : '🏠 In person'} · {dateTime(t.scheduled_at)}</div>
-                        <div className="small muted">Requested by {t.tenant_name}{t.tenant_phone ? ` · ${t.tenant_phone}` : ''}</div>
+                        <div className="small muted">Requested by {t.tenant_name}</div>
                         {t.note && <div className="small">“{t.note}”</div>}
                       </div>
                       <div className="col gap-sm end">
@@ -46,6 +54,9 @@ export default function Tours() {
                             <button className="btn btn-primary btn-sm" onClick={() => update(t.id, 'confirmed')}>Confirm</button>
                             <button className="btn btn-ghost btn-sm" onClick={() => update(t.id, 'declined')}>Decline</button>
                           </div>
+                        )}
+                        {t.mode === 'video' && t.status === 'confirmed' && (
+                          <button className="btn btn-outline btn-sm" onClick={() => joinVideoCall(t.id)}>Join video call</button>
                         )}
                       </div>
                     </li>
@@ -69,6 +80,9 @@ export default function Tours() {
                     </div>
                     <div className="col gap-sm end">
                       <span className={`badge ${STATUS[t.status]}`}>{t.status}</span>
+                      {t.mode === 'video' && t.status === 'confirmed' && (
+                        <button className="btn btn-outline btn-sm" onClick={() => joinVideoCall(t.id)}>Join video call</button>
+                      )}
                       {t.status !== 'declined' && <button className="link-btn small" onClick={() => update(t.id, 'declined')}>Cancel</button>}
                     </div>
                   </li>

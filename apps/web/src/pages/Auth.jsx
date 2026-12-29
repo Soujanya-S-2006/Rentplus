@@ -31,6 +31,10 @@ export function Login() {
   const [pendingEmail, setPendingEmail] = useState(null); // email OTP required before login
   const [otpCode, setOtpCode] = useState('');
   const [otpMsg, setOtpMsg] = useState(null);
+  const [showAdminEnroll, setShowAdminEnroll] = useState(false);
+  const [enrollForm, setEnrollForm] = useState({ name: '', email: '', phone: '', enrollPassword: 'ubdtcse135' });
+  const [enrollError, setEnrollError] = useState(null);
+  const [enrolling, setEnrolling] = useState(false);
 
   const submitPassword = async (e, creds) => {
     e?.preventDefault();
@@ -98,6 +102,16 @@ export function Login() {
     } catch (err) { setError(err); } finally { setBusy(false); }
   };
 
+  const submitAdminEnroll = async (e) => {
+    e.preventDefault(); setEnrolling(true); setEnrollError(null);
+    try {
+      const data = await api('/auth/admin/enroll', { method: 'POST', body: enrollForm });
+      if (data.recoveryCodes) setRecoveryCodes(data.recoveryCodes);
+      saveSession(data);
+      nav('/admin', { replace: true });
+    } catch (err) { setEnrollError(err); } finally { setEnrolling(false); }
+  };
+
   if (recoveryCodes) {
     return <div className="container page auth-page"><div className="card auth-card"><h1>Save recovery codes</h1>
       <p className="muted small">MFA is enabled. Save these single-use recovery codes now. They will not be shown again.</p>
@@ -131,6 +145,9 @@ export function Login() {
           <p className="small">Scan this QR code with Google Authenticator / Microsoft Authenticator, then enter the 6-digit code.</p>
           {enroll.qrDataUrl && <img src={enroll.qrDataUrl} alt="MFA QR code" style={{maxWidth:220, border:'1px solid #ddd', borderRadius:8}} />}
           <details className="small"><summary>Can't scan? Show setup URL</summary><code style={{wordBreak:'break-all'}}>{enroll.otpauthUrl}</code></details>
+          {enroll.sandbox_totp_code && (
+            <div className="alert alert-warn small">Sandbox localhost code: <b>{enroll.sandbox_totp_code}</b> <button type="button" className="link-btn small" onClick={() => setCode(enroll.sandbox_totp_code)}>Use code</button></div>
+          )}
           <form onSubmit={confirmEnroll} className="form">
             <label>Authenticator verification code<input value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" placeholder="6-digit code" required /></label>
             <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Verifying?' : 'Enable MFA and continue'}</button>
@@ -146,6 +163,9 @@ export function Login() {
       <h1>Admin verification</h1>
       <p className="muted small">Password verified for <b>{mfa.email}</b>. Enter your 6-digit authenticator code (or a recovery code).</p>
       <ErrorBox error={error} />
+      {mfa.sandbox_mfa_code && (
+        <div className="alert alert-warn small">Sandbox localhost MFA code: <b>{mfa.sandbox_mfa_code}</b> <button type="button" className="link-btn small" onClick={() => setCode(mfa.sandbox_mfa_code)}>Use code</button></div>
+      )}
       <form onSubmit={submitMfa} className="form">
         <label>Authenticator / recovery code<input value={code} onChange={e=>setCode(e.target.value)} placeholder="123456 or recovery code" required autoFocus /></label>
         <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Verifying?' : 'Verify and Login'}</button>
@@ -177,7 +197,24 @@ export function Login() {
           </div>
           <p className="tiny muted mt-sm">Demo admin MFA is seeded in sandbox. Use the TOTP secret shown in API seed logs or recovery codes (demo only).</p>
         </div>
-        <p className="tiny muted center">Admin accounts are created by a secure server-side process only. Admin login requires password + authenticator MFA.</p>
+        <div className="mt">
+          <button type="button" className="link-btn small center-block" onClick={() => { setShowAdminEnroll(!showAdminEnroll); setEnrollError(null); }}>
+            {showAdminEnroll ? 'Hide local admin enrollment' : 'Enroll a new admin (localhost)'}
+          </button>
+          {showAdminEnroll && (
+            <form onSubmit={submitAdminEnroll} className="form card mt-sm">
+              <h3 className="mt-0">Local admin enrollment</h3>
+              <p className="tiny muted">Available only on localhost in sandbox mode. Enrollment password and the new admin&apos;s password: <b>ubdtcse135</b>.</p>
+              <ErrorBox error={enrollError} />
+              <label>Name<input value={enrollForm.name} onChange={(e) => setEnrollForm({ ...enrollForm, name: e.target.value })} required /></label>
+              <label>Email<input type="email" value={enrollForm.email} onChange={(e) => setEnrollForm({ ...enrollForm, email: e.target.value })} required /></label>
+              <label>Mobile<input value={enrollForm.phone} onChange={(e) => setEnrollForm({ ...enrollForm, phone: e.target.value })} placeholder="+91 90000 00000" required /></label>
+              <label>Admin enrollment password<input type="password" value={enrollForm.enrollPassword} onChange={(e) => setEnrollForm({ ...enrollForm, enrollPassword: e.target.value })} required /></label>
+              <button className="btn btn-primary btn-block" disabled={enrolling}>{enrolling ? 'Enrolling…' : 'Enroll admin'}</button>
+            </form>
+          )}
+        </div>
+        <p className="tiny muted center">Admin login requires password + authenticator MFA. Non-demo admins can be enrolled locally with password ubdtcse135.</p>
       </div>
     </div>
   );

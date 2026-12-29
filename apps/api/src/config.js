@@ -88,6 +88,8 @@ export const config = {
   adminLoginMaxAttempts: Number(env.ADMIN_LOGIN_MAX_ATTEMPTS || 5),
   adminLoginLockMinutes: Number(env.ADMIN_LOGIN_LOCK_MINUTES || 30),
   demoAdminTotpSecret: env.DEMO_ADMIN_TOTP_SECRET || '',
+  // Local admin enrollment password (used to enroll non-demo admins on localhost).
+  adminEnrollPassword: env.ADMIN_ENROLL_PASSWORD || 'ubdtcse135',
 };
 
 // Real SMTP delivery is active only when EMAIL_PROVIDER=smtp and SMTP_HOST is configured.

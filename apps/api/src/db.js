@@ -390,6 +390,28 @@ export function createSchema() {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS call_rooms (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+      tour_id TEXT REFERENCES tours(id) ON DELETE CASCADE,
+      created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','ended')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      ended_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS call_signals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      room_id TEXT NOT NULL REFERENCES call_rooms(id) ON DELETE CASCADE,
+      from_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      to_user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_call_signals_room ON call_signals(room_id, id);
+
     CREATE INDEX IF NOT EXISTS idx_users_role_status ON users(role, status);
     CREATE INDEX IF NOT EXISTS idx_properties_owner ON properties(owner_id);
     CREATE INDEX IF NOT EXISTS idx_properties_statuses ON properties(status, verification_status);
@@ -458,6 +480,7 @@ export function resetDatabase() {
     DROP TABLE IF EXISTS admin_audit_logs; DROP TABLE IF EXISTS notifications; DROP TABLE IF EXISTS contact_verifications;
     DROP TABLE IF EXISTS password_reset_tokens; DROP TABLE IF EXISTS property_verification_history; DROP TABLE IF EXISTS property_documents;
     DROP TABLE IF EXISTS kyc_verification_history; DROP TABLE IF EXISTS kyc_documents; DROP TABLE IF EXISTS owner_kyc;
+    DROP TABLE IF EXISTS call_signals; DROP TABLE IF EXISTS call_rooms;
     DROP TABLE IF EXISTS reports; DROP TABLE IF EXISTS tours; DROP TABLE IF EXISTS messages; DROP TABLE IF EXISTS conversations;
     DROP TABLE IF EXISTS comments; DROP TABLE IF EXISTS reviews; DROP TABLE IF EXISTS properties; DROP TABLE IF EXISTS refresh_tokens; DROP TABLE IF EXISTS users;
   `);

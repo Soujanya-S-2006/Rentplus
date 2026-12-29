@@ -14,7 +14,7 @@ export default function Navbar() {
     let alive = true;
     const load = () => api('/chat/unread').then((d) => alive && setUnread(d.unread)).catch(() => {});
     load();
-    const t = setInterval(load, 15000);
+    const t = setInterval(() => { if (!document.hidden) load(); }, 30000);
     window.addEventListener('rp:messages-read', load);
     return () => { alive = false; clearInterval(t); window.removeEventListener('rp:messages-read', load); };
   }, [user]);

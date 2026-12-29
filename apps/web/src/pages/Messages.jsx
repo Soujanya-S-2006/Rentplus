@@ -13,7 +13,7 @@ export default function Messages() {
   const loadConvs = useCallback(() => api('/chat/conversations').then((d) => setConvs(d.items)).catch(setError), []);
   useEffect(() => {
     loadConvs();
-    const t = setInterval(loadConvs, 8000);
+    const t = setInterval(() => { if (!document.hidden) loadConvs(); }, 15000);
     return () => clearInterval(t);
   }, [loadConvs]);
 
@@ -72,7 +72,7 @@ function Thread({ conv, onSent, onBack }) {
     setMsgs(null);
     lastCount.current = 0;
     load();
-    const t = setInterval(load, 4000);
+    const t = setInterval(() => { if (!document.hidden) load(); }, 8000);
     return () => clearInterval(t);
   }, [load]);
 
@@ -102,10 +102,11 @@ function Thread({ conv, onSent, onBack }) {
     <>
       <div className="chat-head">
         <button className="btn btn-ghost btn-sm back-btn" onClick={onBack}>←</button>
-        <div>
+        <div className="grow">
           <strong>{conv.other_name}</strong>
           <div className="small muted">{conv.my_role === 'tenant' ? 'Owner of ' : 'Interested in '}<Link to={`/property/${conv.property_id}`}>{conv.property_title}</Link></div>
         </div>
+        <VideoCallButton conversationId={conv.id} />
       </div>
       <div className="chat-body">
         <ErrorBox error={error} />
@@ -130,7 +131,26 @@ function Thread({ conv, onSent, onBack }) {
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a message" aria-label="Message" />
         <button className="btn btn-primary">Send</button>
       </form>
-      <p className="tiny muted chat-tip">Tip: never pay a deposit before visiting the property.</p>
+      <p className="tiny muted chat-tip">Privacy &amp; safety: keep all communication on RentPlus, and never pay a deposit before visiting the property.</p>
     </>
+  );
+}
+
+function VideoCallButton({ conversationId }) {
+  const nav = useNavigate();
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const start = async () => {
+    setBusy(true); setError(null);
+    try {
+      const room = await api('/calls', { method: 'POST', body: { conversation_id: conversationId } });
+      nav(`/call/${room.id}`);
+    } catch (err) { setError(err); setBusy(false); }
+  };
+  return (
+    <span className="row gap-sm">
+      {error && <span className="tiny" style={{ color: '#b91c1c' }}>{error.message}</span>}
+      <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={start}>Video call</button>
+    </span>
   );
 }

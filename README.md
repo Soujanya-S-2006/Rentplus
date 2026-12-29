@@ -129,4 +129,14 @@ ALLOW_DEMO_SEED=false
 ## Listing search
 - The home search and filters query `GET /api/properties?q=...` (debounced as you type, or press **Search**).
 - `q` matches title, locality, address, description, city, property type, sharing type and amenities; multi-word queries match in any order, and LIKE wildcards are escaped.
-- Combine with category tabs, budget, BHK/gender, furnishing and sort; **Clear filters** resets everything. Only approved, active listings are returned.
+- Combine with category tabs, minimum/maximum budget, BHK/gender, furnishing and sort; **Clear filters** resets everything. Only approved, active listings are returned.
+
+## Portal-only communication, owner-only Q&A, video calls & admin enrollment
+- **Search panel:** live search + Enter/**Search** button + category/budget/BHK/gender/furnishing/sort filters all work on `http://localhost:5173` (see `npm test` → `features.test.js`).
+- **Owner-only answers:** tenants post public questions on a listing; **only that listing's owner** can post answers (`parent_id` replies). Other tenants and admins get `403` on answer attempts, and owners cannot ask questions on their own listing.
+- **In-portal video call:** open a conversation and click **Video call**, use **Video call (in portal)** on a listing, or click **Join video call** on a confirmed video tour. Calls use WebRTC with private signaling under `/api/calls` — no external meeting links or personal contact details are shared. Grant camera/microphone access in your browser.
+- **Privacy (no off-portal contact):** owner/tenant API responses never expose names, phone numbers, emails, or KYC documents (`serialize.js`, `chat.js`, `tours.js`, `properties.js`). Comments and reviews show role labels only. Chat messages, questions, review text and tour notes containing phone numbers, emails, URLs or WhatsApp/Telegram/social handles are rejected so all communication stays on RentPlus.
+- **"Too many requests" bug fixed on localhost:** loopback traffic in sandbox mode bypasses the API/auth/OTP rate limits, and frontend polling was reduced and paused when the tab is hidden. Production still enforces normal limits (`RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_MAX`).
+- **Admin enrollment (non-demo admins):** on `http://localhost:5173/login`, use **Enroll a new admin (localhost)** with enrollment password **`ubdtcse135`**. The new admin's password is also `ubdtcse135`, and MFA is auto-enrolled with the current sandbox code shown on screen. Alternatively, non-interactive CLI: `npm run create-admin -- --name "Admin Two" --email admin2@example.com --phone +919876543210` (defaults to password `ubdtcse135`, prints the current 30-second MFA code and recovery codes). Admin login always requires password + MFA.
+
+Run `npm test` from `apps/api` (39 tests) and `npm run build` from the repo root to verify everything locally.

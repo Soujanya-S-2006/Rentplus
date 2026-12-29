@@ -107,7 +107,7 @@ function Properties({ onChange }) {
   return (<><ErrorBox error={error} /><div className="table-wrap"><table className="table"><thead><tr><th>Listing</th><th>Owner</th><th>Price</th><th>Verification</th><th>Actions</th></tr></thead><tbody>
     {items.map((p)=>{ const d=dups[p.id]; return (<tr key={p.id}>
       <td><Link to={`/property/${p.id}`}><strong>{p.title}</strong></Link><div className="tiny muted">{TYPE_LABELS[p.property_type]} ? {p.locality} ? listing:{p.status}</div></td>
-      <td className="small">{p.owner?.name}<div className="tiny muted">KYC: {p.owner?.kyc_status}</div></td>
+      <td className="small">{p.owner_name || 'Owner'}<div className="tiny muted">KYC: {p.owner?.kyc_status}</div></td>
       <td className="small nowrap">{priceLine(p).amount}</td>
       <td><span className={`badge ${p.verification_status==='APPROVED'?'badge-green':p.verification_status==='PENDING_VERIFICATION'||p.verification_status==='UNDER_REVIEW'?'badge-amber':'badge-red'}`}>{(p.verification_status||'').replaceAll('_',' ')}</span>{p.verification_reason && <div className="tiny danger-text">{p.verification_reason}</div>}<div className="mt-sm"><TrustPill trust={p.trust} /></div></td>
       <td className="small">

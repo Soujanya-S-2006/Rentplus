@@ -21,7 +21,8 @@ export function serializeProperty(row) {
     meals_included: Boolean(row.meals_included),
     verification_status: row.verification_status || 'APPROVED',
     verification_reason: row.verification_reason || null,
-    owner: owner ? { id: owner.id, name: owner.name, kyc_status: owner.kyc_status, member_since: owner.created_at, status: owner.status } : null,
+    // Privacy: never expose owner's personal name or contact details on listings.
+    owner: owner ? { id: owner.id, kyc_status: owner.kyc_status, member_since: owner.created_at, status: owner.status } : null,
     rating: { average: Math.round(ratingAvg * 10) / 10, count: ratingCount },
     availability: availabilityState(row.availability_confirmed_at),
     open_reports: openReports,

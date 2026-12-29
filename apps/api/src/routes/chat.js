@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import { db } from '../db.js';
 import { requireAuth } from '../auth.js';
-import { HttpError, newId, parseJsonArray } from '../utils.js';
+import { HttpError, newId, parseJsonArray, containsOffPlatformContact, OFF_PLATFORM_MESSAGE } from '../utils.js';
+
+function assertNoOffPlatformContact(text) {
+  if (containsOffPlatformContact(text)) throw new HttpError(400, OFF_PLATFORM_MESSAGE);
+}
 
 const r = Router();
 r.use(requireAuth);
@@ -15,14 +19,11 @@ function getConversationFor(user, id) {
 r.get('/conversations', (req, res) => {
   const rows = db.prepare(`
     SELECT c.*, p.title AS property_title, p.photos AS property_photos, p.locality AS property_locality,
-      t.name AS tenant_name, o.name AS owner_name,
       (SELECT text FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS last_text,
       (SELECT created_at FROM messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS last_at,
       (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id AND m.sender_id != @me AND m.read_at IS NULL) AS unread
     FROM conversations c
     JOIN properties p ON p.id = c.property_id
-    JOIN users t ON t.id = c.tenant_id
-    JOIN users o ON o.id = c.owner_id
     WHERE c.tenant_id = @me OR c.owner_id = @me
     ORDER BY COALESCE(last_at, c.created_at) DESC`).all({ me: req.user.id });
   res.json({
@@ -32,7 +33,7 @@ r.get('/conversations', (req, res) => {
       property_title: c.property_title,
       property_locality: c.property_locality,
       property_photo: parseJsonArray(c.property_photos)[0] || null,
-      other_name: c.tenant_id === req.user.id ? c.owner_name : c.tenant_name,
+      other_name: c.tenant_id === req.user.id ? 'Property owner' : 'Tenant',
       my_role: c.tenant_id === req.user.id ? 'tenant' : 'owner',
       last_text: c.last_text,
       last_at: c.last_at || c.created_at,
@@ -61,6 +62,7 @@ r.post('/conversations', (req, res) => {
     c = db.prepare('SELECT * FROM conversations WHERE id = ?').get(id);
   }
   const text = String(req.body?.text || '').trim().slice(0, 2000);
+  assertNoOffPlatformContact(text);
   if (text) db.prepare('INSERT INTO messages (id, conversation_id, sender_id, text) VALUES (?, ?, ?, ?)').run(newId(), c.id, req.user.id, text);
   res.status(201).json({ id: c.id });
 });
@@ -76,6 +78,7 @@ r.post('/conversations/:id/messages', (req, res) => {
   const c = getConversationFor(req.user, req.params.id);
   const text = String(req.body?.text || '').trim().slice(0, 2000);
   if (!text) throw new HttpError(400, 'Message cannot be empty');
+  assertNoOffPlatformContact(text);
   const id = newId();
   db.prepare('INSERT INTO messages (id, conversation_id, sender_id, text) VALUES (?, ?, ?, ?)').run(id, c.id, req.user.id, text);
   res.status(201).json({ id });

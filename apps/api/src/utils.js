@@ -90,3 +90,22 @@ export function getUser(id) { return db.prepare('SELECT * FROM users WHERE id = 
 export function safeFilename(name) {
   return String(name || 'file').replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 120) || 'file';
 }
+
+// Privacy guard: owners and tenants may communicate only through RentPlus.
+// Reject messages/comments/notes that try to exchange phone numbers, emails,
+// external links or social-media handles so no personal contact details leak.
+export function containsOffPlatformContact(value) {
+  const s = String(value || '');
+  if (!s) return false;
+  if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(s)) return true;
+  if (/(https?:\/\/|www\.|wa\.me\/|t\.me\/|telegram\.me\/|instagram\.com\/|facebook\.com\/|snapchat\.com\/)/i.test(s)) return true;
+  if (/\b(whatsapp|telegram|instagram|snapchat|call\s+me\s+(at|on)|reach\s+me\s+(at|on)|my\s+(phone|mobile|contact)\s*(number|no\.?)?)\b/i.test(s)) return true;
+  const digitRuns = s.match(/\+?\d[\d\s().-]{6,}\d/g) || [];
+  for (const run of digitRuns) {
+    const digits = run.replace(/\D/g, '');
+    if (digits.length >= 8 && digits.length <= 15) return true;
+  }
+  return false;
+}
+
+export const OFF_PLATFORM_MESSAGE = 'Sharing personal contact details, phone numbers, emails or outside links is not allowed. Please communicate only through RentPlus.';

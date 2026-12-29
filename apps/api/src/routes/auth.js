@@ -8,6 +8,15 @@ import { createEmailVerification, consumeEmailVerificationToken, verifyEmailOtp,
 import { audit } from '../services/audit.js';
 import { config } from '../config.js';
 import { logAdminLogin, getMfa, createMfaChallenge, consumeMfaChallenge, peekMfaChallenge, beginMfaEnrollment, verifyMfaCode, generateRecoveryCodes, consumeRecoveryCode, markMfaEnabled, disableMfa } from '../services/adminSecurity.js';
+import { decryptTotpSecret, generateTotpSecret, hotp, encryptTotpSecret } from '../services/totp.js';
+import { isLoopback } from '../middleware/security.js';
+
+const localSandbox = (req) => config.demoMode && isLoopback(req);
+const currentTotp = (userId) => {
+  const mfa = getMfa(userId);
+  if (!mfa?.secret_encrypted) return null;
+  return hotp(decryptTotpSecret(mfa.secret_encrypted), Math.floor(Date.now() / 30000));
+};
 
 const r = Router();
 function meta(req){ return { ip: req.ip, userAgent: req.headers['user-agent'] }; }
@@ -105,6 +114,8 @@ r.post('/login', ah(async (req, res) => {
       challengeToken,
       admin: true,
       methods: ['totp', 'recovery_code'],
+      // Sandbox localhost convenience: show the current code so admins can sign in without an external authenticator app.
+      ...(localSandbox(req) && mfa?.enabled ? { sandbox_mfa_code: currentTotp(fresh.id) } : {}),
       message: mfa?.enabled ? 'Password verified. Enter your authenticator code to continue.' : 'Password verified. MFA enrollment is required before admin access.',
     });
   }
@@ -162,7 +173,7 @@ r.post('/admin/mfa/enroll/begin', ah(async (req, res) => {
   if (mfa?.enabled) throw new HttpError(400, 'MFA is already enabled.');
   const enrollment = await beginMfaEnrollment(admin.id, admin.email);
   audit(req, { actor: admin, action: 'auth.admin_mfa_enroll_begin', targetType:'user', targetId: admin.id });
-  res.json({ ok: true, ...enrollment });
+  res.json({ ok: true, ...enrollment, ...(localSandbox(req) ? { sandbox_totp_code: currentTotp(admin.id) } : {}) });
 }));
 
 r.post('/admin/mfa/enroll/confirm', ah(async (req, res) => {
@@ -185,6 +196,41 @@ r.post('/admin/mfa/enroll/confirm', ah(async (req, res) => {
   logAdminLogin({ userId:fresh.id, email:fresh.email, success:true, stage:'mfa_enrolled', reason:'enrolled', req });
   audit(req, { actor: fresh, action: 'auth.admin_mfa_enabled', targetType:'user', targetId: fresh.id });
   res.json({ user: publicUser(fresh), ...issueTokens(fresh, meta(req)), recoveryCodes, message: 'MFA enabled. Save your recovery codes securely; they are shown only once.' });
+}));
+
+// Localhost-only admin enrollment for non-demo admins.
+// Uses the enrollment password ubdtcse135 (config.adminEnrollPassword) as both
+// the enrollment key and the new admin's password. Never enabled in production.
+r.post('/admin/enroll', ah(async (req, res) => {
+  if (!localSandbox(req)) throw new HttpError(403, 'Admin enrollment is available only on localhost in sandbox mode. Use create-admin on a server.');
+  const enrollPassword = String(req.body?.enrollPassword || '');
+  if (enrollPassword !== config.adminEnrollPassword) throw new HttpError(403, 'Invalid admin enrollment password');
+  const name = cleanText(req.body?.name, 80);
+  const email = normalizeEmail(req.body?.email);
+  const phone = normalizePhone(req.body?.phone);
+  const password = String(req.body?.password || config.adminEnrollPassword);
+  if (!name || !isEmail(email)) throw new HttpError(400, 'A name and valid email are required');
+  if (!isPhone(phone)) throw new HttpError(400, 'A valid mobile number is required');
+  if (password !== config.adminEnrollPassword) throw new HttpError(400, `Admin password on localhost must be ${config.adminEnrollPassword}`);
+  if (db.prepare('SELECT id FROM users WHERE email = ?').get(email)) throw new HttpError(409, 'An account with this email already exists');
+  const id = newId();
+  db.prepare(`INSERT INTO users (id, name, email, phone, password_hash, role, status, kyc_status, email_verified_at, password_changed_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 'admin', 'active', 'verified', datetime('now'), datetime('now'), datetime('now'), datetime('now'))`)
+    .run(id, name, email, phone, await hashPassword(password));
+  const secret = generateTotpSecret();
+  db.prepare(`INSERT INTO admin_mfa (user_id, secret_encrypted, enabled, enrolled_at, created_at, updated_at) VALUES (?, ?, 1, datetime('now'), datetime('now'), datetime('now'))`)
+    .run(id, encryptTotpSecret(secret));
+  const recoveryCodes = generateRecoveryCodes(id, 8);
+  const admin = getUser(id);
+  logAdminLogin({ userId: id, email, success: true, stage: 'mfa_enrolled', reason: 'local_admin_enroll', req });
+  audit(req, { actor: admin, action: 'auth.admin_enrolled_local', targetType: 'user', targetId: id });
+  res.status(201).json({
+    user: publicUser(admin),
+    ...issueTokens(admin, meta(req)),
+    recoveryCodes,
+    sandbox_mfa_code: hotp(secret, Math.floor(Date.now() / 30000)),
+    message: `Admin enrolled. Sign in with ${email} / ${config.adminEnrollPassword} and the sandbox authenticator code shown here.`,
+  });
 }));
 
 r.post('/refresh', ah(async (req, res) => {

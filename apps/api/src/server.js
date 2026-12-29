@@ -15,6 +15,7 @@ import adminRoutes from './routes/admin.js';
 import adminSecurityRoutes from './routes/adminSecurity.js';
 import kycRoutes from './routes/kyc.js';
 import notificationRoutes from './routes/notifications.js';
+import callRoutes from './routes/calls.js';
 
 migrate();
 if (isEmpty() && config.allowDemoSeed) {
@@ -50,6 +51,7 @@ app.use('/api/admin', adminSecurityRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/owner', kycRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/calls', callRoutes);
 
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found')));
 

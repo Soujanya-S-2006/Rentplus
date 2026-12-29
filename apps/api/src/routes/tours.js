@@ -6,15 +6,15 @@ import { HttpError } from '../utils.js';
 const r = Router();
 r.use(requireAuth);
 
-const SELECT = `SELECT t.*, p.title AS property_title, p.locality AS property_locality, p.owner_id,
-  tu.name AS tenant_name, tu.phone AS tenant_phone, ou.name AS owner_name
-  FROM tours t JOIN properties p ON p.id = t.property_id
-  JOIN users tu ON tu.id = t.tenant_id JOIN users ou ON ou.id = p.owner_id`;
+const SELECT = `SELECT t.*, p.title AS property_title, p.locality AS property_locality, p.owner_id
+  FROM tours t JOIN properties p ON p.id = t.property_id`;
 
 // Tours I requested (as a tenant) and tours requested on my listings (as an owner).
+// Privacy: only role labels are exposed, never tenant/owner names, phones, or emails.
 r.get('/', (req, res) => {
-  const requested = db.prepare(`${SELECT} WHERE t.tenant_id = ? ORDER BY t.scheduled_at ASC`).all(req.user.id);
-  const incoming = db.prepare(`${SELECT} WHERE p.owner_id = ? ORDER BY t.scheduled_at ASC`).all(req.user.id);
+  const shape = (t, role) => ({ ...t, tenant_name: role === 'owner' ? 'Tenant' : 'You', owner_name: role === 'owner' ? 'You' : 'Property owner' });
+  const requested = db.prepare(`${SELECT} WHERE t.tenant_id = ? ORDER BY t.scheduled_at ASC`).all(req.user.id).map((t) => shape(t, 'tenant'));
+  const incoming = db.prepare(`${SELECT} WHERE p.owner_id = ? ORDER BY t.scheduled_at ASC`).all(req.user.id).map((t) => shape(t, 'owner'));
   res.json({ requested, incoming });
 });
 

@@ -47,6 +47,11 @@ export async function api(path, { method = 'GET', body, retry = true, formData }
   if (res.status === 401 && retry && store.get(REFRESH) && !path.startsWith('/auth/')) {
     if (await tryRefresh()) return api(path, { method, body, formData, retry: false });
   }
+  if (res.status === 429 && retry) {
+    const wait = Math.min(2000, Math.max(200, (Number(res.headers.get('retry-after')) || 1) * 1000));
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    return api(path, { method, body, formData, retry: false });
+  }
   const text = await res.text();
   let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   if (!res.ok) {

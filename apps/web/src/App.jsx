@@ -10,6 +10,7 @@ import Tours from './pages/Tours.jsx';
 import OwnerDashboard from './pages/OwnerDashboard.jsx';
 import ListingForm from './pages/ListingForm.jsx';
 import Admin from './pages/Admin.jsx';
+import VideoCall from './pages/VideoCall.jsx';
 
 function RequireAuth({ roles, children }) {
   const { user } = useAuth();
@@ -40,6 +41,7 @@ export default function App() {
           <Route path="/verify" element={<RequireAuth><VerifyContact /></RequireAuth>} />
           <Route path="/messages" element={<RequireAuth><Messages /></RequireAuth>} />
           <Route path="/messages/:id" element={<RequireAuth><Messages /></RequireAuth>} />
+          <Route path="/call/:id" element={<RequireAuth><VideoCall /></RequireAuth>} />
           <Route path="/tours" element={<RequireAuth><Tours /></RequireAuth>} />
           <Route path="/owner" element={<RequireAuth roles={['owner', 'admin']}><OwnerDashboard /></RequireAuth>} />
           <Route path="/owner/new" element={<RequireAuth roles={['owner', 'admin']}><ListingForm /></RequireAuth>} />

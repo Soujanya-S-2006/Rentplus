@@ -6,7 +6,11 @@ import { db } from '../db.js';
 import { optionalAuth, requireAuth, requireRole } from '../auth.js';
 import { checkDuplicates, predictRent, propertyToRentRequest } from '../ai.js';
 import { serializeProperty } from '../serialize.js';
-import { HttpError, ah, cleanText, newId, safeFilename, sha256, getUser } from '../utils.js';
+import { HttpError, ah, cleanText, newId, safeFilename, sha256, containsOffPlatformContact, OFF_PLATFORM_MESSAGE } from '../utils.js';
+
+function assertNoOffPlatformContact(text) {
+  if (containsOffPlatformContact(text)) throw new HttpError(400, OFF_PLATFORM_MESSAGE);
+}
 import { config } from '../config.js';
 import { audit } from '../services/audit.js';
 import { notify } from '../services/notifications.js';
@@ -85,8 +89,8 @@ r.get('/:id', optionalAuth, ah(async (req, res) => {
   if (!isPublic(row) && !canManage(req.user, row) && req.user?.role !== 'admin') throw new HttpError(404, 'Listing not found');
   const p = serializeProperty(row);
   p.fair_rent = row.property_type === 'lease' && row.lump_sum ? null : await predictRent(propertyToRentRequest(p));
-  // Never expose private owner contact/docs. Show phone only to signed-in users (existing behavior) but not KYC docs.
-  if (req.user) { const owner = getUser(row.owner_id); p.owner.phone = owner?.phone || null; }
+  // Privacy: never expose owner contact details (phone/email) or KYC docs to tenants or other owners.
+  // All communication must happen inside RentPlus (chat, Q&A, in-portal video call).
   // expose property verification docs only to owner/admin
   if (canManage(req.user, row)) {
     p.verification_documents = db.prepare('SELECT id, doc_type, original_name, mime_type, size_bytes, created_at FROM property_documents WHERE property_id = ? ORDER BY created_at DESC').all(row.id);
@@ -253,7 +257,9 @@ r.delete('/:id', requireAuth, (req, res) => {
 // ---------- Reviews ----------
 r.get('/:id/reviews', (req, res) => {
   getPropertyOr404(req.params.id);
-  const rows = db.prepare(`SELECT r.*, u.name AS user_name FROM reviews r JOIN users u ON u.id = r.user_id WHERE r.property_id = ? ORDER BY r.created_at DESC`).all(req.params.id);
+  // Show role labels, never the reviewer's personal name/contact details.
+  const rows = db.prepare(`SELECT r.*, CASE WHEN r.user_id = p.owner_id THEN 'Property owner' ELSE 'Verified tenant' END AS user_name
+    FROM reviews r JOIN properties p ON p.id = r.property_id WHERE r.property_id = ? ORDER BY r.created_at DESC`).all(req.params.id);
   res.json({ items: rows });
 });
 r.post('/:id/reviews', requireAuth, (req, res) => {
@@ -263,6 +269,7 @@ r.post('/:id/reviews', requireAuth, (req, res) => {
   const rating = Math.round(Number(req.body?.rating));
   if (!(rating >= 1 && rating <= 5)) throw new HttpError(400, 'Rating must be between 1 and 5 stars');
   const text = String(req.body?.text || '').trim().slice(0, 2000);
+  assertNoOffPlatformContact(text);
   db.prepare(`INSERT INTO reviews (id, property_id, user_id, rating, text) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(property_id, user_id) DO UPDATE SET rating = excluded.rating, text = excluded.text, created_at = datetime('now')`).run(newId(), row.id, req.user.id, rating, text);
   res.status(201).json({ ok: true });
@@ -271,16 +278,18 @@ r.post('/:id/reviews/:reviewId/reply', requireAuth, (req, res) => {
   const row = getPropertyOr404(req.params.id);
   if (!canManage(req.user, row)) throw new HttpError(403, 'Only the owner can reply to reviews');
   const text = String(req.body?.text || '').trim().slice(0, 1000);
+  assertNoOffPlatformContact(text);
   const info = db.prepare('UPDATE reviews SET owner_reply = ? WHERE id = ? AND property_id = ?').run(text || null, req.params.reviewId, row.id);
   if (!info.changes) throw new HttpError(404, 'Review not found');
   res.json({ ok: true });
 });
 
 // ---------- Public comments / Q&A ----------
+// Tenants ask questions; ONLY the property owner may answer them.
 r.get('/:id/comments', (req, res) => {
   getPropertyOr404(req.params.id);
-  const rows = db.prepare(`SELECT c.*, u.name AS user_name, u.role AS user_role, (u.id = p.owner_id) AS is_owner
-    FROM comments c JOIN users u ON u.id = c.user_id JOIN properties p ON p.id = c.property_id
+  const rows = db.prepare(`SELECT c.*, CASE WHEN c.user_id = p.owner_id THEN 'Property owner' ELSE 'Tenant' END AS user_name, (c.user_id = p.owner_id) AS is_owner
+    FROM comments c JOIN properties p ON p.id = c.property_id
     WHERE c.property_id = ? ORDER BY c.created_at ASC`).all(req.params.id);
   const top = rows.filter((c) => !c.parent_id).map((c) => ({ ...c, is_owner: Boolean(c.is_owner), replies: [] }));
   const byId = Object.fromEntries(top.map((c) => [c.id, c]));
@@ -292,11 +301,16 @@ r.post('/:id/comments', requireAuth, (req, res) => {
   if (!isPublic(row) && !canManage(req.user, row)) throw new HttpError(403, 'Comments are available only on approved listings');
   const text = String(req.body?.text || '').trim().slice(0, 1000);
   if (!text) throw new HttpError(400, 'Comment cannot be empty');
+  assertNoOffPlatformContact(text);
   let parentId = req.body?.parent_id || null;
   if (parentId) {
+    // Only the listing owner can answer questions. Admins do not answer owner Q&A.
+    if (row.owner_id !== req.user.id) throw new HttpError(403, 'Only the property owner can answer questions');
     const parent = db.prepare('SELECT * FROM comments WHERE id = ? AND property_id = ?').get(parentId, row.id);
     if (!parent) throw new HttpError(404, 'Parent comment not found');
     if (parent.parent_id) parentId = parent.parent_id;
+  } else if (row.owner_id === req.user.id) {
+    throw new HttpError(403, 'Owners cannot ask questions on their own listing');
   }
   db.prepare('INSERT INTO comments (id, property_id, user_id, parent_id, text) VALUES (?, ?, ?, ?, ?)').run(newId(), row.id, req.user.id, parentId, text);
   res.status(201).json({ ok: true });
@@ -318,8 +332,10 @@ r.post('/:id/tours', requireAuth, (req, res) => {
   const when = new Date(req.body?.scheduled_at);
   if (Number.isNaN(when.getTime())) throw new HttpError(400, 'Please choose a date and time');
   if (when.getTime() < Date.now() - 6e4) throw new HttpError(400, 'Please choose a time in the future');
+  const note = String(req.body?.note || '').trim().slice(0, 500) || null;
+  assertNoOffPlatformContact(note);
   const id = newId();
-  db.prepare('INSERT INTO tours (id, property_id, tenant_id, mode, scheduled_at, note) VALUES (?, ?, ?, ?, ?, ?)').run(id, row.id, req.user.id, mode, when.toISOString(), String(req.body?.note || '').trim().slice(0, 500) || null);
+  db.prepare('INSERT INTO tours (id, property_id, tenant_id, mode, scheduled_at, note) VALUES (?, ?, ?, ?, ?, ?)').run(id, row.id, req.user.id, mode, when.toISOString(), note);
   notify(row.owner_id, { type: 'tour_requested', title: 'New tour request', body: `A tenant requested a ${mode.replace('_',' ')} tour for "${row.title}".`, data: { propertyId: row.id, tourId: id } });
   res.status(201).json({ id, status: 'pending' });
 });
