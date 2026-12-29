@@ -15,7 +15,7 @@ A full-stack, SQLite-powered implementation of the RentPlus PRD extended with **
   - **1–5 Star Ratings & Reviews** with owner replies
   - **House Photos & Room-by-Room Virtual Tour + Video Tour** + **Schedule House Tour** (in-person/video call)
   - **Google Maps Explorer & Click-to-Open:** browse listing locations on the home page, quick Maps searches for houses/villas, apartments, PGs/co-living, hostels and lease, plus Open in Google Maps, Route Directions, Similar Nearby on Maps and an embedded Google Map on every property page; Leaflet click-to-pin picker for owners
-  - **Bundled Real Demo Photographs:** 32 middle-class home photographs (4 views each for houses, villas, apartments, studios, PGs, hostels, co-living and lease) served locally from `apps/web/public/demo/real` — no external photo host needed; credits in `CREDITS.md`
+  - **Bundled Real Demo Photographs:** 32 middle-class home photographs (4 views each for houses, villas, apartments, studios, PGs, hostels, co-living and lease), curated to match the supplied reference home samples and including 4 of those sample photos as gallery views; served locally from `apps/web/public/demo/real` — no external photo host needed; credits in `CREDITS.md`
 - **Storage:** **SQLite** (`apps/api/data/rentplus.db` via Node's built-in `node:sqlite` — no native build needed), auto-initialized and auto-seeded on first startup.
 
 ## Demo Accounts (Sandbox)
