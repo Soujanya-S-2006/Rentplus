@@ -60,11 +60,43 @@ export function directionsLink(p) {
   return `https://www.google.com/maps/dir/?api=1&destination=${dest}`;
 }
 
+export const mapsApiKey = () => (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_GOOGLE_MAPS_API_KEY) || '';
+
 export function mapEmbed(p) {
-  const key = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+  const key = mapsApiKey();
   const q = p.lat != null && p.lng != null ? `${p.lat},${p.lng}` : `${p.address || ''} ${p.locality}, ${p.city}`;
   if (key) return `https://www.google.com/maps/embed/v1/place?key=${key}&q=${encodeURIComponent(q)}&zoom=15`;
   return `https://maps.google.com/maps?q=${encodeURIComponent(q)}&z=15&output=embed`;
+}
+
+// Google Maps links for each rental category supported by RentPlus.
+export const MAP_CATEGORIES = [
+  { label: 'Houses & Villas', type: 'house,villa', query: 'Independent houses and villas for rent Bengaluru' },
+  { label: 'Apartments', type: 'apartment,studio', query: 'Apartments for rent Bengaluru' },
+  { label: 'PG / Co-Living', type: 'pg', query: 'PG and co-living accommodation Bengaluru' },
+  { label: 'Hostels', type: 'hostel', query: 'Hostels in Bengaluru' },
+  { label: 'Lease', type: 'lease', query: 'Properties on lease Bengaluru' },
+];
+
+export function googleMapsSearchUrl(query) {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
+// With a VITE_GOOGLE_MAPS_API_KEY, renders every visible listing as a pin on one
+// Google map. Without a key, renders the selected listing's standard Google Maps embed.
+export function mapEmbedForListings(items, selected = null) {
+  const pin = selected || items[0];
+  if (!pin) return null;
+  const key = mapsApiKey();
+  if (key) {
+    const markers = items
+      .filter((p) => p.lat != null && p.lng != null)
+      .map((p) => `markers=color:0x0d9488%7Clabel:R%7C${p.lat},${p.lng}`)
+      .join('&');
+    const center = `${pin.lat ?? 12.9716},${pin.lng ?? 77.5946}`;
+    return `https://www.google.com/maps/embed/v1/map?key=${encodeURIComponent(key)}&center=${center}&zoom=12${markers ? '&' + markers : ''}`;
+  }
+  return mapEmbed(pin);
 }
 
 export function youtubeEmbed(url) {

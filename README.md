@@ -14,7 +14,8 @@ A full-stack, SQLite-powered implementation of the RentPlus PRD extended with **
   - **Public Comments & Threaded Q&A** on every listing
   - **1–5 Star Ratings & Reviews** with owner replies
   - **House Photos & Room-by-Room Virtual Tour + Video Tour** + **Schedule House Tour** (in-person/video call)
-  - **Google Maps Click-to-Open, Route Directions & Embedded Google Map Toggle** + Leaflet click-to-pin picker for owners
+  - **Google Maps Explorer & Click-to-Open:** browse listing locations on the home page, quick Maps searches for houses/villas, apartments, PGs/co-living, hostels and lease, plus Open in Google Maps, Route Directions, Similar Nearby on Maps and an embedded Google Map on every property page; Leaflet click-to-pin picker for owners
+  - **Bundled Demo Pictures:** 32 offline-friendly sample illustrations (4 views each for houses, villas, apartments, studios, PGs, hostels, co-living and lease) served locally from `apps/web/public/demo` — no external photo host needed
 - **Storage:** **SQLite** (`apps/api/data/rentplus.db` via Node's built-in `node:sqlite` — no native build needed), auto-initialized and auto-seeded on first startup.
 
 ## Demo Accounts (Sandbox)
@@ -53,6 +54,8 @@ Requires **Node.js 22.5 or newer** (Node 24 recommended) (and Python 3.10+ only 
    If the Python AI service is offline, the Express API automatically uses its built-in fallback estimator and duplicate detector so every flow keeps working.
 
 **Reset the demo data:** stop the API and run `npm run seed`.
+
+**Demo pictures & Google Maps:** seeded listings use bundled local pictures (`/demo/<category>-1..4.svg`) and Bengaluru coordinates so galleries and maps work on localhost without external image hosting. To show every matching search result as a pin on one Google map, set `VITE_GOOGLE_MAPS_API_KEY` (Maps Embed API enabled) in `.env` and restart the Vite dev server; without a key, the embedded Google Map and all category/directions links still work. Regenerate the sample pictures with `node apps/web/scripts/generate-demo-pictures.js`.
 
 ## Project Structure
 ``

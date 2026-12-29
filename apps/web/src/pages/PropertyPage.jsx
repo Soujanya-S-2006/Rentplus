@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { ErrorBox, Photo, Spinner, Stars, VerifiedBadge } from '../components/ui.jsx';
 import {
-  FURNISHING_LABELS, GENDER_LABELS, SHARING_LABELS, TYPE_LABELS, directionsLink, mapEmbed, mapsLink, money,
+  FURNISHING_LABELS, GENDER_LABELS, SHARING_LABELS, TYPE_LABELS, directionsLink, googleMapsSearchUrl, mapEmbed, mapsLink, money,
   priceLine, timeAgo, youtubeEmbed,
 } from '../format.js';
 
@@ -163,19 +163,22 @@ function VideoTour({ url }) {
 }
 
 function MapSection({ p }) {
-  const [show, setShow] = useState(false);
+  const [show, setShow] = useState(true);
   return (
     <section className="section">
       <div className="row between wrap gap-sm">
-        <h2>Location</h2>
+        <h2>Location &amp; Google Maps</h2>
         <div className="row gap-sm wrap">
           <a className="btn btn-outline btn-sm" href={mapsLink(p)} target="_blank" rel="noreferrer">Open in Google Maps ↗</a>
           <a className="btn btn-outline btn-sm" href={directionsLink(p)} target="_blank" rel="noreferrer">Get directions ↗</a>
+          <a className="btn btn-outline btn-sm" href={googleMapsSearchUrl(`${TYPE_LABELS[p.property_type] || 'Rentals'} in ${p.locality}, ${p.city}`)} target="_blank" rel="noreferrer">
+            Similar nearby on Maps ↗
+          </a>
           <button className="btn btn-ghost btn-sm" onClick={() => setShow(!show)}>{show ? 'Hide map' : 'Show map here'}</button>
         </div>
       </div>
-      <p className="muted small">{p.locality}, {p.city}</p>
-      {show && <div className="map-wrap"><iframe title="Map" src={mapEmbed(p)} loading="lazy" referrerPolicy="no-referrer-when-downgrade" /></div>}
+      <p className="muted small">{p.address || `${p.locality}, ${p.city}`}</p>
+      {show && <div className="map-wrap"><iframe title={`Google Maps — ${p.title}`} src={mapEmbed(p)} loading="lazy" referrerPolicy="no-referrer-when-downgrade" /></div>}
     </section>
   );
 }

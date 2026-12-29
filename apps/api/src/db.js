@@ -467,6 +467,22 @@ export function migrate() {
   // Existing seeded users are considered verified for demo continuity.
   db.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, created_at) WHERE email_verified_at IS NULL").run();
   db.prepare("UPDATE users SET status = 'active' WHERE status IS NULL OR status = ''").run();
+  upgradeDemoPhotos();
+}
+
+// Upgrade older seeded listings that still point at external placeholder images
+// to the bundled local demo pictures so everything works offline on localhost.
+export function upgradeDemoPhotos() {
+  const cats = { house: 'house', villa: 'villa', apartment: 'apartment', studio: 'studio', pg: 'pg', hostel: 'hostel', lease: 'lease' };
+  const rows = db.prepare("SELECT id, title, description, property_type, photos FROM properties WHERE photos LIKE '%picsum.photos/seed/rentplus-%'").all();
+  for (const row of rows) {
+    let n = 4;
+    try { n = Math.max(1, Math.min(4, JSON.parse(row.photos || '[]').length || 4)); } catch { /* keep default */ }
+    const cat = /co-?living/i.test(`${row.title || ''} ${row.description || ''}`) ? 'coliving' : (cats[row.property_type] || 'house');
+    const photos = JSON.stringify(Array.from({ length: n }, (_, i) => `/demo/${cat}-${i + 1}.svg`));
+    db.prepare('UPDATE properties SET photos = ? WHERE id = ?').run(photos, row.id);
+  }
+  return rows.length;
 }
 
 export function isEmpty() {

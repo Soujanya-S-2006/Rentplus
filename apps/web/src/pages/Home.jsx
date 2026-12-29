@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { ErrorBox, Empty, PropertyCard, Spinner } from '../components/ui.jsx';
+import { MapExplorer } from '../components/MapExplorer.jsx';
 
 const CATEGORIES = [
   { key: '', label: 'All' },
@@ -143,6 +144,7 @@ export default function Home() {
             ) : (
               <div className="grid">{items.map((p) => <PropertyCard key={p.id} p={p} />)}</div>
             )}
+            <MapExplorer items={items} query={urlQ} />
           </>
         )}
       </div>

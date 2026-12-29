@@ -294,6 +294,22 @@ legend { font-weight: 700; font-size: 1.05rem; margin-bottom: 10px; padding: 0; 
 .table th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: #fafaf9; }
 .table tr:last-child td { border-bottom: none; }
 
+/* Google Maps explorer (home) */
+.map-explorer { border-top: 1px solid var(--line); margin-top: 28px; padding-top: 24px; }
+.chip-link { display: inline-block; padding: 6px 13px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font-size: 0.82rem; font-weight: 600; text-decoration: none; }
+.chip-link:hover, .chip-link.active { background: var(--teal-soft); border-color: var(--teal); color: var(--teal); }
+.map-explorer-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(260px, 0.9fr); gap: 16px; align-items: start; }
+.map-wrap-tall { aspect-ratio: 4 / 3; margin-top: 0; }
+.map-side { padding: 16px; }
+.map-pin-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; margin-top: 10px; }
+.map-pin { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; cursor: pointer; }
+.map-pin:hover, .map-pin.active { background: var(--teal-soft); border-color: var(--teal); }
+.map-pin-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--teal); flex: none; }
+.map-pin-text { display: flex; flex-direction: column; min-width: 0; }
+.map-pin-text strong { font-size: 0.84rem; }
+.map-pin-text small { font-size: 0.74rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 860px) { .map-explorer-grid { grid-template-columns: 1fr; } }
+
 /* in-portal video call */
 .video-call-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
 .video-tile { position: relative; background: #0f172a; border-radius: var(--radius); overflow: hidden; aspect-ratio: 4 / 3; border: 1px solid var(--line); }

@@ -115,7 +115,7 @@ function cleanPropertyInput(body, partial = false) {
   if (b.furnishing !== undefined) { if (!FURNISHING.includes(b.furnishing)) throw new HttpError(400, 'Unknown furnishing value'); out.furnishing = b.furnishing; }
   if (b.meals_included !== undefined) out.meals_included = b.meals_included ? 1 : 0;
   if (b.amenities !== undefined) out.amenities = JSON.stringify((Array.isArray(b.amenities) ? b.amenities : String(b.amenities).split(',')).map((s) => String(s).trim()).filter(Boolean).slice(0, 30));
-  if (b.photos !== undefined) out.photos = JSON.stringify((Array.isArray(b.photos) ? b.photos : String(b.photos).split(/\s*\n\s*|,\s*/)).map((s) => String(s).trim()).filter((s) => /^https?:\/\//i.test(s)).slice(0, 20));
+  if (b.photos !== undefined) out.photos = JSON.stringify((Array.isArray(b.photos) ? b.photos : String(b.photos).split(/\s*\n\s*|,\s*/)).map((s) => String(s).trim()).filter((s) => /^https?:\/\//i.test(s) || /^\/demo\/[A-Za-z0-9._-]+\.svg$/i.test(s)).slice(0, 20));
   if (b.status !== undefined) {
     // Owners may only set rental lifecycle for APPROVED properties; they cannot self-approve verification.
     if (!['active', 'hidden', 'rented'].includes(b.status)) throw new HttpError(400, 'Unknown status');

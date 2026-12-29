@@ -3,7 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { config } from './config.js';
 import { migrate, isEmpty, transaction } from './db.js';
-import { seedDatabase } from './seedData.js';
+import { seedDatabase, ensureDemoListings } from './seedData.js';
 import { apiLimiter, authLimiter, otpLimiter, securityHeaders } from './middleware/security.js';
 import { HttpError } from './utils.js';
 import { aiHealth } from './ai.js';
@@ -21,6 +21,9 @@ migrate();
 if (isEmpty() && config.allowDemoSeed) {
   const r = transaction(seedDatabase);
   console.log(`[db] First start: seeded ${r.users} demo users and ${r.properties} listings`);
+} else if (config.allowDemoSeed) {
+  const added = transaction(ensureDemoListings);
+  if (added) console.log(`[db] Added ${added} demo listings with local pictures and Google Maps coordinates`);
 }
 
 const app = express();
